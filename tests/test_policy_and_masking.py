@@ -108,6 +108,7 @@ def test_known_policy_keys_raise_no_warning(tmp_path: Path, capsys) -> None:
     assert runtime_cli.main([*BASE, "--dir", str(tmp_path), "--policy", str(policy)]) == 0
     assert "not read by any gate" not in capsys.readouterr().err
     assert unknown_policy_keys({"bogus": 1, "suppressions": {}}) == ["bogus"]
+    assert unknown_policy_keys({"alr02_baseline": "x", "alr02_project_root": []}) == []
 
 
 def test_a_bad_policy_file_still_exits_2(tmp_path: Path) -> None:
@@ -247,6 +248,10 @@ def test_gates_package_holds_only_gate_plugins() -> None:
     assert len(discover_gates()) == len(names)
 
 
-def test_alr03_no_longer_imports_from_another_gate() -> None:
-    source = (Path(__file__).parents[1] / "src/agent_latch/gates/alr03.py").read_text("utf-8")
-    assert "agent_latch.gates.alr0" not in source and "agent_latch.gates.alr1" not in source
+def test_no_gate_imports_from_another_gate() -> None:
+    import re
+
+    gates_dir = Path(__file__).parents[1] / "src/agent_latch/gates"
+    for source_file in gates_dir.glob("alr*.py"):
+        source = source_file.read_text("utf-8")
+        assert not re.search(r"from agent_latch\.gates(?:\.| import)", source), source_file.name
