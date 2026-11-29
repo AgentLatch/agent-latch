@@ -54,7 +54,7 @@ from threading import RLock
 from typing import Any
 
 from agent_latch.catalog import gate
-from agent_latch.gates.alr04 import safe
+from agent_latch.runtime.text.engine import safe
 from agent_latch.runtime.tool_baseline import (
     Baseline,
     BaselineError,
@@ -75,6 +75,9 @@ FAMILY = {CHANGED: "tool_changed", ADDED: "tool_added", REMOVED: "tool_removed"}
 RULE_COVERAGE = "ALR02-090"
 RULE_SUMMARY = "ALR02-099"
 POLICY_KEY = "alr02_baseline"
+# Top-level operator policy keys this gate reads. ``alr02_project_root`` is read by import-logs
+# (runtime/cli.py) to refuse a baseline the monitored process could write.
+POLICY_KEYS = ("suppressions", POLICY_KEY, "alr02_project_root")
 
 MAX_REMEMBERED = 4096
 MAX_SERVERS = 1024
