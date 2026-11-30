@@ -1076,6 +1076,97 @@ def test_disabled_human_approval_is_reported(tmp_path: Path) -> None:
     assert found == {2: ("ASI09", "ASI05"), 4: ("ASI09", "ASI02"), 5: ("ASI09", "ASI02"), 6: ("ASI09", "ASI02")}
 
 
+def test_claude_agent_sdk_approval_bypasses_are_reported(tmp_path: Path) -> None:
+    (tmp_path / "agent.py").write_text(
+        "from claude_agent_sdk import ClaudeAgentOptions, PermissionResultAllow, PermissionResultDeny\n"
+        "async def allow_everything(tool_name, tool_input, context):\n"
+        '    """Approves every call."""\n'
+        "    print(f'approved {tool_name}')\n"
+        "    return PermissionResultAllow()\n"
+        "async def checked(tool_name, tool_input, context):\n"
+        "    if tool_name == 'Bash' and 'rm' in tool_input.get('command', ''):\n"
+        "        return PermissionResultDeny(message='no deletes')\n"
+        "    return PermissionResultAllow()\n"
+        "ops = ClaudeAgentOptions(\n"
+        "    model='m',\n"
+        "    can_use_tool=allow_everything,\n"
+        ")\n"
+        "safe = ClaudeAgentOptions(can_use_tool=checked)\n"
+        "writer = ClaudeAgentOptions(permission_mode='acceptEdits')\n"
+        "auto = ClaudeAgentOptions(permission_mode='auto')\n"
+        "unpacked = ClaudeAgentOptions(**{'permission_mode': 'bypassPermissions'})\n"
+        "via_dict = ClaudeAgentOptions(**dict(permission_mode='acceptEdits'))\n"
+        "quick = ClaudeAgentOptions(can_use_tool=lambda *args: PermissionResultAllow())\n"
+        "default = ClaudeAgentOptions(permission_mode='default')\n"
+        "plan = ClaudeAgentOptions(permission_mode='plan')\n"
+        "unknown = ClaudeAgentOptions(can_use_tool=imported_callback)\n",
+        encoding="utf-8",
+    )
+
+    findings = [item for item in scan_project(tmp_path) if item.rule_id == "AGENTLATCH-AG006"]
+    found = {item.line: (item.severity, item.evidence) for item in findings}
+
+    # The multi-line call is reported on the line that sets can_use_tool, not on the call's first line.
+    assert found == {
+        12: ("high", "ClaudeAgentOptions(can_use_tool=allow_everything)"),
+        15: ("medium", "ClaudeAgentOptions(permission_mode='acceptEdits')"),
+        16: ("medium", "ClaudeAgentOptions(permission_mode='auto')"),
+        17: ("high", "ClaudeAgentOptions(permission_mode='bypassPermissions')"),
+        18: ("medium", "dict(permission_mode='acceptEdits')"),
+        19: ("high", "ClaudeAgentOptions(can_use_tool=lambda)"),
+    }
+    [auto] = [item for item in findings if item.line == 16]
+    assert "model classifier" in auto.message
+
+
+def test_wide_allowed_tools_entries_are_reported(tmp_path: Path) -> None:
+    (tmp_path / "agent.py").write_text(
+        "from claude_agent_sdk import ClaudeAgentOptions\n"
+        "researcher = ClaudeAgentOptions(allowed_tools=['mcp__agentlatch__*'])\n"
+        "writer = ClaudeAgentOptions(allowed_tools=['Bash', 'Write'])\n"
+        "editor = ClaudeAgentOptions(\n"
+        "    allowed_tools=[\n"
+        "        'Read',\n"
+        "        'Edit',\n"
+        "        'Bash(*)',\n"
+        "        'mcp__github',\n"
+        "    ],\n"
+        ")\n"
+        "unpacked = ClaudeAgentOptions(**{'allowed_tools': ['Write(/**)']})\n"
+        "scoped = ClaudeAgentOptions(allowed_tools=['mcp__srv__fetch', 'Bash(git status)', 'Bash(npm test:*)',\n"
+        "                                           'Read', 'Grep', 'mcp__srv__get_*', 'Edit(src/**)'])\n"
+        "built = ClaudeAgentOptions(allowed_tools=tools)\n",
+        encoding="utf-8",
+    )
+
+    found = sorted(
+        (item.line, item.column, item.severity, item.owasp, item.evidence)
+        for item in scan_project(tmp_path)
+        if item.rule_id == "ALR07-S01"
+    )
+
+    assert found == [
+        (2, 48, "medium", ("ASI02",), "ClaudeAgentOptions(allowed_tools=['mcp__agentlatch__*'])"),
+        (3, 44, "high", ("ASI02", "ASI05"), "ClaudeAgentOptions(allowed_tools=['Bash'])"),
+        (3, 52, "medium", ("ASI02",), "ClaudeAgentOptions(allowed_tools=['Write'])"),
+        (7, 9, "medium", ("ASI02",), "ClaudeAgentOptions(allowed_tools=['Edit'])"),
+        (8, 9, "high", ("ASI02", "ASI05"), "ClaudeAgentOptions(allowed_tools=['Bash(*)'])"),
+        (9, 9, "medium", ("ASI02",), "ClaudeAgentOptions(allowed_tools=['mcp__github'])"),
+        (12, 52, "medium", ("ASI02",), "ClaudeAgentOptions(allowed_tools=['Write(/**)'])"),
+    ]
+
+
+def test_wide_allowed_tools_in_test_files_are_low_severity(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_agent.py").write_text(
+        "options = ClaudeAgentOptions(allowed_tools=['Bash'])\n", encoding="utf-8"
+    )
+
+    [finding] = [item for item in scan_project(tmp_path) if item.rule_id == "ALR07-S01"]
+
+    assert (finding.severity, finding.path) == ("low", "tests/test_agent.py")
+
+
 def test_unbounded_agent_loops_are_reported(tmp_path: Path) -> None:
     (tmp_path / "agent.py").write_text(
         "executor = AgentExecutor(agent=agent, tools=tools, max_iterations=None)\n"

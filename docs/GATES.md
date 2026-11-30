@@ -18,7 +18,7 @@ A gate is a security outcome AgentLatch checks for, such as "destructive actions
 | `ALR04` | Tool schema injection | Tool definitions contain no instruction-like or hidden content | `ALR04-001`, `ALR04-002`, `ALR04-003`, `ALR04-004`, `ALR04-005`, `ALR04-006`, `ALR04-007`, `ALR04-008`, `ALR04-009`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03` | `ASI01`, `ASI02`, `ASI04` | Art. 15 | preview (runtime) |
 | `ALR05` | Untrusted content isolation | Web, HTTP and tool output reaches the model fenced as data | `AG003`, `ALR05-R01`, `ALR05-R02`, `ALR05-R03` | `ASI01` | Art. 15 | partial |
 | `ALR06` | Code execution containment | No unsandboxed eval, shell or model-driven code execution | `PY001`, `PY002`, `AG002`, `ALR06-S01`, `ALR06-S02` | `ASI02`, `ASI05` | Art. 15 | partial |
-| `ALR07` | Least-privilege tools | Tools and delegation are scoped, not wildcard or unrestricted | `AG001`, `AG005`, `MAN002` | `ASI02`, `ASI03`, `ASI05` | Art. 15 | partial |
+| `ALR07` | Least-privilege tools | Tools and delegation are scoped, not wildcard or unrestricted | `AG001`, `AG005`, `MAN002`, `ALR07-S01` | `ASI02`, `ASI03`, `ASI05` | Art. 15 | partial |
 | `ALR08` | Bounded execution | Agent loops and recursion have effective limits | `AG007`, `ALR08-S01`, `ALR08-S02` | `ASI08` | Art. 15 | partial |
 | `ALR09` | Human approval for sensitive actions | Destructive or outward-facing actions need human approval | `AG004`, `AG006`, `MAN001` | `ASI02`, `ASI03`, `ASI05`, `ASI09` | Art. 14 | partial |
 | `ALR10` | Secret hygiene | No credentials in source, config or prompts | `SEC001`, `ALR10-R01`, `ALR10-R02` | `ASI03`, `ASI04` | Art. 15 | partial |
@@ -70,6 +70,7 @@ Detection details and blind spots for the static rules are in [RULES.md](RULES.m
 | `AG001` | `ALR07` | static | The agent can hand work to other agents, and with it their tools | `ASI02`, `ASI03` |
 | `AG005` | `ALR07` | static | The tool has no scope limit, so the agent holds full shell or file access | `ASI02`, `ASI03`, `ASI05` |
 | `MAN002` | `ALR07` | manifest | The manifest grants everything instead of what the tool needs | `ASI02`, `ASI03` |
+| `ALR07-S01` | `ALR07` | static | A whole tool or MCP server is pre-approved, so every input and every new tool runs without a scope limit | `ASI02`, `ASI05` |
 | `AG007` | `ALR08` | static | An unbounded loop turns one bad step into runaway cost or repeated actions | `ASI08` |
 | `ALR08-S01` | `ALR08` | static | One stalled peer without a timeout holds up every step queued behind it | `ASI08` |
 | `ALR08-S02` | `ALR08` | static | A retry without a limit never gives up, so a failing dependency stalls the step | `ASI08` |

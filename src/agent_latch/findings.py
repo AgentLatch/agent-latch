@@ -19,7 +19,8 @@ def is_test_path(relative_path: str) -> bool:
 
 # Rules whose findings in test files are reported at low severity (SEC001 handles this itself).
 TEST_DEMOTED_RULES = frozenset(
-    {"AGENTLATCH-PY001", "AGENTLATCH-AG004", "AGENTLATCH-AG006", "AGENTLATCH-AG007", "ALR14-S01"}
+    {"AGENTLATCH-PY001", "AGENTLATCH-AG004", "AGENTLATCH-AG006", "AGENTLATCH-AG007", "ALR07-S01",
+     "ALR14-S01"}
 )
 
 
