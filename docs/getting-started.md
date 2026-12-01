@@ -135,11 +135,12 @@ No manifest is needed: every folder under the target is walked, and the `AG*` an
 Every report says what the scan read and what it did not, because a clean result only covers the files that were analysed. The text and terminal reports print a `Scan coverage` block, JSON has a `scan_coverage` object, and SARIF has `scanCoverage` in the run properties:
 
 - how many files were seen and read, and how many were Python, YAML and prompt files;
+- folders that could not be listed (permission or I/O error), which leave everything below them unscanned and unknown, so no file counts are guessed for them;
 - files not read, by reason: `symlink`, `too_large`, `binary`, `unreadable` (the first 50 paths are listed, the counts are exact);
 - Python files the parser rejected (for example syntax newer than the Python that runs the scan), and YAML files that did not parse. The code and prompt rules did not run on these, although `SEC001` still checks their text;
 - installed environments skipped by design.
 
-`complete` is `false` when any file was not read or not parsed. Coverage never changes findings or exit codes, and ignore rules never hide it. Treat an incomplete scan as a reason to look at the listed files yourself.
+`complete` is `false` when any folder could not be listed, or any file was not read or not parsed. Coverage never changes findings or exit codes, and ignore rules never hide it. Treat an incomplete scan as a reason to look at the listed files yourself.
 
 ### Verdict and severity
 

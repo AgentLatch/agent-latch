@@ -61,6 +61,104 @@ def test_s01_flags_a_tool_that_fetches_a_url_taken_from_its_arguments(
     assert "url" in finding.evidence and "no host check" in finding.evidence
 
 
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "'https://%s/data' % url",
+        "'https://%(h)s/data' % {'h': url}",
+        "'https://{}/data'.format(url)",
+        "'https://{h}/data'.format(h=url)",
+        "f'https://{url}/data'",
+        "'https://' + url + '/data'",
+    ],
+)
+def test_s01_flags_a_url_whose_host_is_filled_in_by_a_placeholder(
+    tmp_path: Path, expression: str
+) -> None:
+    source = (
+        "import requests\nfrom langchain_core.tools import tool\n\n"
+        f"@tool\ndef fetch(url: str) -> str:\n    return requests.get({expression}).text\n"
+    )
+
+    assert _ids(_scan(tmp_path, source)) == ["ALR17-S01"], expression
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "'https://example.com/data/%s' % item",
+        "'https://example.com/data/{}'.format(item)",
+        "'https://example.com/data/' + item",
+        "f'https://example.com/data/{item}'",
+        "'https://example.com?q=%s' % item",
+    ],
+)
+def test_s01_keeps_the_exemption_when_the_host_is_a_literal(
+    tmp_path: Path, expression: str
+) -> None:
+    source = (
+        "import requests\nfrom langchain_core.tools import tool\n\n"
+        f"@tool\ndef fetch(item: str) -> str:\n    return requests.get({expression}).text\n"
+    )
+
+    assert _ids(_scan(tmp_path, source)) == [], expression
+
+
+def test_s01_decides_whether_a_host_is_fixed_where_the_request_happens(
+    tmp_path: Path,
+) -> None:
+    source = (
+        "import requests\nfrom langchain_core.tools import tool\n\n"
+        "@tool\ndef later_safe(url: str) -> str:\n"
+        "    target = url\n"
+        "    response = requests.get(target)\n"  # line 7: unrestricted, a safe assignment follows
+        "    target = f'https://example.com/{url}'\n"
+        "    return response.text\n\n"
+        "@tool\ndef safe_then_use(url: str) -> str:\n"
+        "    target = f'https://example.com/{url}'\n"
+        "    return requests.get(target).text\n\n"  # fixed host: exempt
+        "@tool\ndef safe_then_unsafe(url: str) -> str:\n"
+        "    target = f'https://example.com/{url}'\n"
+        "    requests.get(target)\n"  # fixed host here: not reported
+        "    target = url\n"
+        "    return requests.get(target).text\n\n"  # line 21: re-bound to the model's value
+        "@tool\ndef rebound_to_constant(url: str) -> str:\n"
+        "    target = url\n"
+        "    target = 'https://example.com/fixed'\n"
+        "    return requests.get(target).text\n\n"  # nothing of the model's reaches this call
+        "@tool\ndef appended(url: str) -> str:\n"
+        "    target = f'https://example.com/{url}'\n"
+        "    target += url\n"
+        "    return requests.get(target).text\n"  # += is not a fixed host
+    )
+    findings = _scan(tmp_path, source)
+
+    assert [(f.rule_id, f.line) for f in findings] == [
+        ("ALR17-S01", 7), ("ALR17-S01", 21), ("ALR17-S01", 33)
+    ]
+
+
+def test_s01_treats_a_fixed_host_set_in_a_branch_as_only_a_possibility(tmp_path: Path) -> None:
+    source = (
+        "import requests\nfrom langchain_core.tools import tool\n\n"
+        "@tool\ndef branch(url: str, flag: bool) -> str:\n"
+        "    target = 'https://example.com/a'\n"
+        "    if flag:\n"
+        "        target = url\n"
+        "    return requests.get(target).text\n\n"  # line 9: may be the model's value
+        "@tool\ndef only_in_branch(url: str, flag: bool) -> str:\n"
+        "    if flag:\n"
+        "        url = 'https://example.com/a'\n"
+        "    return requests.get(url).text\n\n"  # line 15: url may still be the parameter
+        "@tool\ndef in_with(url: str) -> str:\n"
+        "    with open('x') as handle:\n"
+        "        target = 'https://example.com/a'\n"
+        "    return requests.get(target).text\n"  # a with block always runs: fixed
+    )
+
+    assert [f.line for f in _scan(tmp_path, source)] == [9, 15]
+
+
 def test_s01_flags_a_base_tool_class_and_a_langchain_url_loader(tmp_path: Path) -> None:
     source = (
         "from langchain.tools import BaseTool\n"
@@ -140,6 +238,15 @@ def test_a_tool_that_declares_approval_is_still_reported_because_approval_is_not
          "medium"),
         ("    full = os.path.join(BASE_DIR, path)\n    return open(full).read()", "medium"),
         ("    return os.listdir(path)", "medium"),
+        # A bare string prefix is not containment: /srv/data-other starts with /srv/data.
+        (
+            (
+                "    full = os.path.realpath(os.path.join(BASE_DIR, path))\n"
+                "    if not full.startswith(BASE_DIR):\n        raise ValueError(path)\n"
+                "    return open(full).read()"
+            ),
+            "medium",
+        ),
         ("    return TextLoader(path).load()", "medium"),
         # resolve() alone does not contain anything
         ("    return Path(path).resolve().read_text()", "medium"),
@@ -177,10 +284,25 @@ def test_s02_flags_a_tool_that_opens_a_path_taken_from_its_arguments(
         "    return open(BASE / os.path.basename(path)).read()",
         (
             "    full = os.path.realpath(os.path.join(BASE_DIR, path))\n"
-            "    if not full.startswith(BASE_DIR):\n        raise ValueError(path)\n"
+            "    if not full.startswith(BASE_DIR + os.sep):\n        raise ValueError(path)\n"
             "    return open(full).read()"
         ),
         "    if '..' in path:\n        raise ValueError(path)\n    return open(path).read()",
+        (
+            "    full = os.path.realpath(os.path.join(BASE_DIR, path))\n"
+            "    if full != BASE_DIR and not full.startswith(BASE_DIR + '/'):\n"
+            "        raise ValueError(path)\n    return open(full).read()"
+        ),
+        (
+            "    full = os.path.realpath(os.path.join(BASE_DIR, path))\n"
+            "    if not full.startswith(os.path.join(BASE_DIR, '')):\n"
+            "        raise ValueError(path)\n    return open(full).read()"
+        ),
+        (
+            "    full = os.path.realpath(os.path.join(BASE_DIR, path))\n"
+            "    if not full.startswith(f'{BASE_DIR}/'):\n        raise ValueError(path)\n"
+            "    return open(full).read()"
+        ),
         "    return open(safe_join(BASE_DIR, path)).read()",
         "    return open('/srv/data/fixed.txt').read()",  # not the parameter
     ],

@@ -85,6 +85,7 @@ REPORT_SCHEMA: dict[str, Any] = {
                 "yaml_files",
                 "yaml_unparsed",
                 "prompt_files",
+                "unreadable_directories",
                 "skipped",
                 "skipped_paths",
                 "installed_environments_skipped",
@@ -101,6 +102,7 @@ REPORT_SCHEMA: dict[str, Any] = {
                 "yaml_files": {"type": "integer", "minimum": 0},
                 "yaml_unparsed": _path_list(),
                 "prompt_files": {"type": "integer", "minimum": 0},
+                "unreadable_directories": _path_list(),
                 "skipped": {
                     "type": "object",
                     "required": _SKIP_REASONS,

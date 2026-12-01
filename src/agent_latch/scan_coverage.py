@@ -44,6 +44,10 @@ class ScanCoverage:
     python_unparsed_total: int = 0
     yaml_unparsed_total: int = 0
     environments_total: int = 0
+    # Folders the walker could not list. Everything below one is unscanned and unknown, so no
+    # file counts are invented for it.
+    unreadable_directories: list[str] = field(default_factory=list)
+    unreadable_directories_total: int = 0
 
     def skip(self, reason: str, path: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -60,6 +64,11 @@ class ScanCoverage:
         if len(self.yaml_unparsed) < MAX_LISTED:
             self.yaml_unparsed.append(path)
 
+    def unreadable_directory(self, path: str) -> None:
+        self.unreadable_directories_total += 1
+        if len(self.unreadable_directories) < MAX_LISTED:
+            self.unreadable_directories.append(path)
+
     def environment(self, path: str) -> None:
         self.environments_total += 1
         if len(self.environments) < MAX_LISTED:
@@ -71,11 +80,16 @@ class ScanCoverage:
 
     @property
     def complete(self) -> bool:
-        """True when every file the walker found was read and every Python/YAML file parsed.
+        """True when every folder was listed, every file found was read and every Python/YAML file parsed.
 
         Installed environments are skipped by design and are not a gap in this sense.
         """
-        return not (self.skipped_total or self.python_unparsed_total or self.yaml_unparsed_total)
+        return not (
+            self.skipped_total
+            or self.python_unparsed_total
+            or self.yaml_unparsed_total
+            or self.unreadable_directories_total
+        )
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -92,6 +106,10 @@ class ScanCoverage:
                 "paths": list(self.yaml_unparsed),
             },
             "prompt_files": self.prompt_files,
+            "unreadable_directories": {
+                "count": self.unreadable_directories_total,
+                "paths": list(self.unreadable_directories),
+            },
             "skipped": {reason: self.skipped.get(reason, 0) for reason in SKIP_REASONS},
             "skipped_paths": [{"reason": r, "path": p} for r, p in self.skipped_paths],
             "installed_environments_skipped": {
@@ -114,6 +132,12 @@ class ScanCoverage:
                 f"({self.python_files} Python, {self.yaml_files} YAML, {self.prompt_files} prompt)."
             )
         ]
+        if self.unreadable_directories_total:
+            lines.append(
+                f"  Not scanned: {self.unreadable_directories_total} folder(s) could not be "
+                "listed (permission or I/O error), so nothing below them was read: "
+                + _listed(self.unreadable_directories, self.unreadable_directories_total)
+            )
         for reason, text in SKIP_REASONS.items():
             if self.skipped.get(reason):
                 lines.append(f"  Not read: {self.skipped[reason]} {reason.replace('_', ' ')} - {text}.")

@@ -209,3 +209,44 @@ def test_coverage_is_not_affected_by_ignore_rules(tmp_path: Path) -> None:
     result = scan_project_with_coverage(tmp_path)[1]
 
     assert result.python_unparsed == ["broken.py"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root lists anything")
+def test_a_folder_that_cannot_be_listed_is_a_gap_and_readable_siblings_still_scan(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "ok").mkdir()
+    (tmp_path / "ok" / "a.py").write_text("eval('1')\n", encoding="utf-8")
+    locked = tmp_path / "team" / "locked"
+    locked.mkdir(parents=True)
+    (locked / "b.py").write_text("eval('2')\n", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        findings, coverage = scan_project_with_coverage(tmp_path)
+    finally:
+        locked.chmod(0o700)
+
+    assert coverage.unreadable_directories == ["team/locked"]
+    assert coverage.unreadable_directories_total == 1
+    assert not coverage.complete
+    assert [f.path for f in findings] == ["ok/a.py"]  # the sibling was still scanned
+    assert coverage.files_seen == 1  # nothing is counted for the folder that could not be read
+    assert "folder(s) could not be listed" in "\n".join(coverage.summary_lines())
+    assert coverage.as_dict()["unreadable_directories"] == {
+        "count": 1, "paths": ["team/locked"],
+    }
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root lists anything")
+def test_an_unreadable_scan_root_is_reported_as_the_root(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    root.chmod(0)
+    try:
+        _, coverage = scan_project_with_coverage(root)
+    finally:
+        root.chmod(0o700)
+
+    assert coverage.unreadable_directories == ["."] and not coverage.complete

@@ -55,7 +55,9 @@ _URL_LOADERS = {
 }
 _URL_KEYWORDS = {"url", "urls", "uri", "web_path", "web_paths", "endpoint", "link"}
 # A constant that already fixes the host: "https://api.example.com/..." followed by a delimiter.
-_FIXED_HOST = re.compile(r"^https?://[^/?#{}\s]+[/?#]", re.IGNORECASE)
+# "{" and "%" are excluded from the host: they are placeholders ("https://{}/x".format(v),
+# "https://%s/x" % v), so the value fills in the host and the model chooses it.
+_FIXED_HOST = re.compile(r"^https?://[^/?#{}%\s]+[/?#]", re.IGNORECASE)
 _URL_GUARD_CALL = re.compile(
     r"(?i)allow|whitelist|safe_?url|ssrf|private|is_global|is_loopback|is_internal|"
     r"valid(?:ate)?_?(?:url|host|domain|address)|check_?(?:url|host)|ipaddress|getaddrinfo|"
@@ -78,6 +80,16 @@ _PATH_GUARD_CALL = re.compile(
     r"chroot"
 )
 _RESOLVERS = {"resolve", "realpath", "abspath"}
+
+
+def _straight_line(body: list[ast.stmt]) -> set[int]:
+    """Statements that always run when the function does: its body, and ``with`` blocks in it."""
+    ids: set[int] = set()
+    for statement in body:
+        ids.add(id(statement))
+        if isinstance(statement, ast.With | ast.AsyncWith):
+            ids |= _straight_line(statement.body)
+    return ids
 
 
 def _dotted(node: ast.AST | None) -> str:
@@ -148,15 +160,21 @@ class _Scope:
             for arg in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]:
                 if arg.arg not in _FRAMEWORK_PARAMS:
                     self.params.add(arg.arg)
-        # Variables assigned from an expression that uses a parameter. A variable built on a
-        # constant host is tracked apart: it can still carry a path, but not a new host.
+        # Variables assigned from an expression that uses a parameter.
         # variable -> the tool parameter it came from, so a report names the real argument.
         self.tainted: dict[str, str] = {name: name for name in self.params}
-        self.fixed_host: set[str] = set()
         for _ in range(2):
             for function in self.functions:
                 for node in walk(function):
                     self._assign(node)
+        # Where each name is assigned, and whether the value leaves the host to the model. Taint is
+        # a property of the whole function, but "the host is fixed" depends on which assignment
+        # reaches a use, so it is looked up by position (see host_fixed_at).
+        self._events: dict[tuple[int, str], list[tuple[tuple[int, int], bool, bool]]] = {}
+        for function in self.functions:
+            straight = _straight_line(function.body)
+            for node in walk(function):
+                self._record_events(function, node, straight)
 
     def _assign(self, node: ast.AST) -> None:
         if isinstance(node, ast.Assign):
@@ -174,10 +192,53 @@ class _Scope:
         for target in targets:
             if isinstance(target, ast.Name):
                 self.tainted[target.id] = origin
-                if _host_is_fixed(value):
-                    self.fixed_host.add(target.id)
-                else:
-                    self.fixed_host.discard(target.id)
+
+    def _record_events(self, function: _FunctionNode, node: ast.AST, straight: set[int]) -> None:
+        """Note each assignment to a plain name: where it ends, if the host stays fixed, and if it
+        replaces the old value (an unconditional plain assignment) or only adds a possibility."""
+        if isinstance(node, ast.Assign):
+            targets: list[ast.expr] = list(node.targets)
+            safe = self._host_safe(node.value)
+        elif isinstance(node, ast.AnnAssign) and node.value is not None or isinstance(node, ast.NamedExpr):
+            targets, safe = [node.target], self._host_safe(node.value)
+        elif isinstance(node, ast.AugAssign | ast.For | ast.AsyncFor):
+            # Appended to or re-bound from something else: never treated as a fixed host.
+            targets, safe = [node.target], False
+        elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+            targets, safe = [node.optional_vars], False
+        else:
+            return
+        end = (getattr(node, "end_lineno", None) or getattr(node, "lineno", 0),
+               getattr(node, "end_col_offset", None) or getattr(node, "col_offset", 0))
+        replaces = id(node) in straight and isinstance(node, ast.Assign | ast.AnnAssign)
+        for target in targets:
+            for name in ast.walk(target):
+                if isinstance(name, ast.Name):
+                    self._events.setdefault((id(function), name.id), []).append(
+                        (end, safe, replaces and isinstance(target, ast.Name))
+                    )
+
+    def _host_safe(self, value: ast.AST) -> bool:
+        """The value cannot let the model choose a host: a fixed-host URL or nothing tainted."""
+        return _host_is_fixed(value) or not (_names(value) & self.tainted.keys())
+
+    def host_fixed_at(self, function: _FunctionNode, name: str, use: ast.AST) -> bool:
+        """True when the host in ``name`` is fixed where ``use`` happens.
+
+        Only assignments before the use count, so a later safe assignment never clears an earlier
+        request. An unconditional ``name = ...`` replaces what came before it. An assignment in a
+        branch, loop or ``+=`` only adds a possibility, so it must be host-safe too. A name that
+        no unconditional assignment has set (a parameter) is not fixed.
+        """
+        position = (getattr(use, "lineno", 0), getattr(use, "col_offset", 0))
+        earlier = sorted(
+            (item for item in self._events.get((id(function), name), ()) if item[0] <= position),
+            key=lambda item: item[0],
+        )
+        last_replacing = max((i for i, item in enumerate(earlier) if item[2]), default=None)
+        if last_replacing is None:
+            return False
+        return all(safe for _, safe, _ in earlier[last_replacing:])
 
     def uses_parameter(self, node: ast.AST | None) -> str | None:
         """The tool parameter a tainted variable in the expression came from, if any."""
@@ -192,6 +253,12 @@ class _Scope:
             for node in walk(function):
                 if isinstance(node, ast.Call):
                     yield node
+
+    def function_calls(self) -> Iterable[tuple[_FunctionNode, ast.Call]]:
+        for function in self.functions:
+            for node in walk(function):
+                if isinstance(node, ast.Call):
+                    yield function, node
 
     def call_names(self) -> set[str]:
         return {_last(_dotted(call.func)) for call in self.calls()}
@@ -260,13 +327,13 @@ def _url_guarded(scope: _Scope) -> bool:
 def _ssrf_findings(name: str, node: ast.AST, scope: _Scope, path: str) -> list[Finding]:
     if _url_guarded(scope):
         return []
-    for call in scope.calls():
+    for function, call in scope.function_calls():
         if not _is_request_call(call):
             continue
         argument = _url_argument(call)
         if argument is None or _host_is_fixed(argument):
             continue
-        if isinstance(argument, ast.Name) and argument.id in scope.fixed_host:
+        if isinstance(argument, ast.Name) and scope.host_fixed_at(function, argument.id, argument):
             continue
         parameter = scope.uses_parameter(argument)
         if parameter is None:
@@ -337,12 +404,34 @@ def _file_operation(call: ast.Call, scope: _Scope) -> tuple[str, str, bool] | No
     return None
 
 
+def _ends_with_separator(node: ast.AST) -> bool:
+    """The prefix is closed by a path separator: BASE + os.sep, BASE + "/", f"{BASE}/", join(BASE, "")."""
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str) and node.value.endswith(("/", "\\"))
+    if isinstance(node, ast.Attribute | ast.Name):
+        return _last(_dotted(node)) == "sep"
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _ends_with_separator(node.right)
+    if isinstance(node, ast.JoinedStr) and node.values:
+        tail = node.values[-1]
+        return _ends_with_separator(tail.value if isinstance(tail, ast.FormattedValue) else tail)
+    if isinstance(node, ast.Call) and _last(_dotted(node.func)) == "join" and node.args:
+        final = node.args[-1]
+        return isinstance(final, ast.Constant) and final.value == ""
+    return False
+
+
 def _path_guarded(scope: _Scope) -> bool:
     names = scope.call_names()
     if any(_PATH_GUARD_CALL.search(name) for name in names):
         return True
-    if "startswith" in names and names & _RESOLVERS:
-        return True  # str(path.resolve()).startswith(str(BASE)), the classic containment check
+    if names & _RESOLVERS and any(
+        _last(_dotted(call.func)) == "startswith" and call.args and _ends_with_separator(call.args[0])
+        for call in scope.calls()
+    ):
+        # str(path.resolve()).startswith(str(BASE) + os.sep). A bare startswith(BASE) is not
+        # containment: "/srv/data-other" starts with "/srv/data".
+        return True
     return scope.compares_dotdot()
 
 

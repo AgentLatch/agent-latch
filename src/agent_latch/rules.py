@@ -311,12 +311,24 @@ def iter_project_files(root: Path, coverage: ScanCoverage | None = None) -> list
     """Every regular file under root, minus .git, installed environments, and symlinks.
 
     Symlinks are not followed because they can point outside the project (for example to ~/.ssh).
-    When ``coverage`` is given, each skipped installed environment is recorded in it.
+    When ``coverage`` is given, each skipped installed environment and each folder that cannot be
+    listed is recorded in it.
     """
     if root.is_file():
         return [root]
     files: list[Path] = []
-    for directory, subdirectories, names in os.walk(root, followlinks=False):
+
+    def listing_failed(error: OSError) -> None:
+        # os.walk drops a folder it cannot list without a word. Record it, keep walking siblings.
+        if coverage is not None:
+            name = getattr(error, "filename", None)
+            try:
+                label = Path(name).relative_to(root).as_posix() if name else "."
+            except ValueError:
+                label = str(name)
+            coverage.unreadable_directory(label)
+
+    for directory, subdirectories, names in os.walk(root, onerror=listing_failed, followlinks=False):
         current = Path(directory)
         kept: list[str] = []
         for name in sorted(subdirectories):
