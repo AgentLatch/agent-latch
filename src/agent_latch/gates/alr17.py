@@ -28,7 +28,9 @@ Outcomes
     ALR17-099 is the per-event summary.
 
 Output never contains a URL, a host, a path or an argument value: evidence is a signal name, a
-field pointer and a SHA-256 of the value.
+field pointer and a SHA-256 of the value. A pointer names an argument by its key only when the key
+is a short plain identifier (``url``, ``file_path``); any other key (a URL, a path, text, anything
+a secret mask would change) is replaced by a hash, because a key is data the model chose too.
 
 The gate is monitor-only and makes no network call. It never resolves a host name, so it cannot
 see a public name that resolves to an internal address (DNS rebinding) or a redirect.
@@ -51,7 +53,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from agent_latch import catalog
-from agent_latch.runtime.redact import safe_segment
+from agent_latch.runtime.redact import mask_secrets
 from agent_latch.runtime.text.engine import safe
 
 GATE_ID = "ALR17"
@@ -387,6 +389,21 @@ def path_signals(text: str, *, hint: bool = False) -> list[str]:
 # ---------------------------------------------------------------- walking the arguments
 
 
+_PLAIN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
+
+
+def _segment(key: Any) -> str:
+    """A pointer segment for a mapping key: readable if it is a plain argument name, else a hash.
+
+    A key can be a URL, a path or a credential, and the pointer is exported. The original key is
+    kept apart (see ``_strings``) for hint matching and never leaves the gate.
+    """
+    text = str(key)
+    if _PLAIN_KEY.fullmatch(text) and mask_secrets(text) == text:
+        return text
+    return "~k" + hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:8]
+
+
 class _Item:
     __slots__ = ("field", "key", "text")
 
@@ -413,7 +430,7 @@ def _strings(value: Any) -> tuple[list[_Item], set[str]]:
             items.append(_Item(pointer, key, node))
         elif isinstance(node, Mapping):
             for name, child in node.items():
-                stack.append((child, f"{pointer}/{safe_segment(name)}", str(name).lower()))
+                stack.append((child, f"{pointer}/{_segment(name)}", str(name).lower()))
         elif isinstance(node, list | tuple):
             for index, child in enumerate(node):
                 stack.append((child, f"{pointer}/{index}", key))

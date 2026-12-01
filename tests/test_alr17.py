@@ -472,6 +472,41 @@ def test_evidence_holds_signals_pointers_and_hashes_but_never_the_value() -> Non
     assert url["entity"] == {"server": "demo", "tool": "fetch"}
 
 
+def test_a_mapping_key_that_is_data_never_appears_in_an_evidence_pointer() -> None:
+    arguments = {
+        "http://corp-wiki.internal/UNIQUE-KEY-URL": {"url": "http://10.0.0.5/"},
+        "/home/UNIQUE-KEY-USER/.ssh": {"path": "../../x"},
+        "ghp_" + "UniqueKeyToken0042" * 2: {"url": "http://127.0.0.1/"},
+        "a plain sentence key": {"file": "/etc/shadow"},
+        "MixedCase_ok": {"endpoint": "http://localhost/"},
+    }
+    records = _records(arguments, policy={"allowed_internal_hosts": [
+        {"server": "demo", "tool": "fetch", "host": "localhost"}]})
+    text = json.dumps(records)
+
+    for leaked in ("corp-wiki", "UNIQUE-KEY-URL", "UNIQUE-KEY-USER", ".ssh", "UniqueKeyToken",
+                   "plain sentence"):
+        assert leaked not in text, leaked
+    fields = {e["field"] for r in records for e in r["evidence"]}
+    # Plain identifiers stay readable, everything else is an opaque, stable hash.
+    assert "$/arguments/MixedCase_ok/endpoint" in fields
+    hashed = {f for f in fields if "/~k" in f}
+    assert len(hashed) == 4 and all(len(f.split("/")[2]) == 10 for f in hashed)
+    assert fields == {e["field"] for r in _records(arguments, policy={
+        "allowed_internal_hosts": [{"server": "demo", "tool": "fetch", "host": "localhost"}]})
+        for e in r["evidence"]}  # the same call gives the same pointers
+
+
+def test_a_url_key_still_drives_the_url_hint_while_staying_out_of_the_output() -> None:
+    # The original key stays internal: "callback_url" marks its bare-host value as a URL.
+    records = _records({"callback_url": "10.0.0.5:8080/admin"})
+
+    assert "private_network_address" in _signals(records, alr17.RULE_URL)
+    assert _by_rule(records, alr17.RULE_URL)[0]["evidence"][0]["field"] == (
+        "$/arguments/callback_url"
+    )
+
+
 def test_every_record_has_the_fields_the_importer_and_report_read() -> None:
     required = {
         "gate_id", "rule_id", "family", "entity", "record_id", "stage", "outcome", "is_finding",
