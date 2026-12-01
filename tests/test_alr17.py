@@ -272,6 +272,24 @@ def test_s02_flags_a_tool_that_opens_a_path_taken_from_its_arguments(
     assert "path" in findings[0].evidence and "no path check" in findings[0].evidence
 
 
+def test_s02_reports_the_write_when_a_tool_reads_and_writes_the_same_path(
+    tmp_path: Path,
+) -> None:
+    source = (
+        "from pathlib import Path\nfrom langchain_core.tools import tool\n\n"
+        "@tool\ndef copy_note(path: str) -> str:\n"
+        "    text = Path(path).read_text()\n"
+        "    Path(path).write_text(text.upper())\n"  # line 7: the write sets the severity
+        "    return text\n\n"
+        "@tool\ndef read_only(path: str) -> str:\n"
+        "    return Path(path).read_text()\n"
+    )
+    findings = _scan(tmp_path, source)
+
+    assert [(f.line, f.severity) for f in findings] == [(7, "high"), (12, "medium")]
+    assert "writes to" in findings[0].message and "reads" in findings[1].message
+
+
 @pytest.mark.parametrize(
     "body",
     [

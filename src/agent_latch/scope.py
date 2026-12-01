@@ -438,33 +438,39 @@ def _path_guarded(scope: _Scope) -> bool:
 def _path_findings(name: str, node: ast.AST, scope: _Scope, path: str) -> list[Finding]:
     if _path_guarded(scope):
         return []
-    for call in scope.calls():
-        operation = _file_operation(call, scope)
-        if operation is None:
-            continue
-        parameter, evidence, writes = operation
-        return [
-            Finding(
-                rule_id="ALR17-S02",
-                title="Tool reads or writes a model-chosen path without a containment check",
-                severity="high" if writes else "medium",
-                message=(
-                    f"Tool '{name}' {'writes to' if writes else 'reads'} a file path built from "
-                    f"the model's argument '{parameter}', and no containment check was found. "
-                    "A path such as ../../.ssh/id_rsa or an absolute path can leave the folder "
-                    "the tool was meant to serve. Resolve the path (Path.resolve()) and require "
-                    "it to be inside an allowed base folder (is_relative_to), and note that "
-                    "os.path.join does not stop an absolute path."
-                ),
-                path=path,
-                line=call.lineno,
-                column=call.col_offset + 1,
-                owasp=("ASI02", "ASI03"),
-                confidence="medium",
-                evidence=f"tool '{name}' passes parameter '{parameter}' to {evidence}; no path check",
-            )
-        ]
-    return []
+    # Look at every unrestricted operation, then report the worst one: a tool that reads a path
+    # and later writes it is a write-capable tool, whichever call comes first.
+    operations = [
+        (call, operation)
+        for call in scope.calls()
+        if (operation := _file_operation(call, scope)) is not None
+    ]
+    if not operations:
+        return []
+    call, (parameter, evidence, writes) = next(
+        (item for item in operations if item[1][2]), operations[0]
+    )
+    return [
+        Finding(
+            rule_id="ALR17-S02",
+            title="Tool reads or writes a model-chosen path without a containment check",
+            severity="high" if writes else "medium",
+            message=(
+                f"Tool '{name}' {'writes to' if writes else 'reads'} a file path built from "
+                f"the model's argument '{parameter}', and no containment check was found. "
+                "A path such as ../../.ssh/id_rsa or an absolute path can leave the folder "
+                "the tool was meant to serve. Resolve the path (Path.resolve()) and require "
+                "it to be inside an allowed base folder (is_relative_to), and note that "
+                "os.path.join does not stop an absolute path."
+            ),
+            path=path,
+            line=call.lineno,
+            column=call.col_offset + 1,
+            owasp=("ASI02", "ASI03"),
+            confidence="medium",
+            evidence=f"tool '{name}' passes parameter '{parameter}' to {evidence}; no path check",
+        )
+    ]
 
 
 def scan_tool_scope(
