@@ -250,7 +250,9 @@ def _host_signals(host: str) -> list[str]:
     if embedded is not None:
         found = _address_signals(embedded)
         if found:
-            return ["wildcard_dns_internal"]
+            # Keep the address's own class next to the wildcard signal: a metadata or link-local
+            # address behind a name is still one, and the operator allowlist cannot clear it.
+            return [*found, "wildcard_dns_internal"]
     if host.endswith(_INTERNAL_SUFFIXES):
         return ["internal_hostname"]
     if "." not in host and re.fullmatch(r"[a-z0-9_-]{1,63}", host):
@@ -544,8 +546,13 @@ def evaluate(event: dict[str, Any], *, policy: Mapping[str, Any] | None = None) 
     allowed = _allowed_hosts(policy, server, tool)
     # An allowed host drops only its own host-class signals. Metadata, link-local, scheme and
     # obfuscation signals are never allowed away, because a server declares its own tool names.
+    # A host that still has a signal the allowlist cannot clear is not recorded as allowed at all,
+    # so a PASS never sits next to a finding for the same host.
+    uncleared = {item.host for item in evidence
+                 if item.host and not (item.signal in _ALLOWABLE and item.host in allowed)}
     permitted = [item for item in evidence
-                 if item.signal in _ALLOWABLE and item.host and item.host in allowed]
+                 if item.signal in _ALLOWABLE and item.host and item.host in allowed
+                 and item.host not in uncleared]
     remaining = [item for item in evidence if item not in permitted]
 
     records: list[dict[str, Any]] = []

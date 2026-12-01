@@ -326,6 +326,33 @@ def test_r01_sees_a_wildcard_dns_name_that_embeds_an_internal_address() -> None:
     assert _signals(_records({"url": "http://8.8.8.8.nip.io/"}), alr17.RULE_URL) == set()
 
 
+def test_a_wildcard_dns_name_keeps_the_class_of_the_address_it_embeds() -> None:
+    metadata = _signals(_records({"url": "http://169.254.169.254.nip.io/"}), alr17.RULE_URL)
+    link_local = _signals(_records({"url": "http://169-254-1-1.sslip.io/"}), alr17.RULE_URL)
+    private = _signals(_records({"url": "http://10.0.0.5.nip.io/"}), alr17.RULE_URL)
+
+    assert metadata == {"metadata_endpoint", "wildcard_dns_internal"}
+    assert link_local == {"link_local_address", "wildcard_dns_internal"}
+    assert private == {"private_network_address", "wildcard_dns_internal"}
+
+    # Allowlisting the name clears an ordinary private host but never a protected address.
+    policy = {"allowed_internal_hosts": [
+        {"server": "demo", "tool": "fetch", "host": host}
+        for host in ("169.254.169.254.nip.io", "169-254-1-1.sslip.io", "10.0.0.5.nip.io")
+    ]}
+    for host, expected in (
+        ("169.254.169.254.nip.io", "FINDING"),
+        ("169-254-1-1.sslip.io", "FINDING"),
+        ("10.0.0.5.nip.io", "PASS"),
+    ):
+        record = _by_rule(_records({"url": f"http://{host}/"}, policy=policy), alr17.RULE_URL)
+        assert [r["outcome"] for r in record] == [expected], host
+        if expected == "FINDING":
+            assert {e["signal"] for e in record[0]["evidence"]} >= {
+                "metadata_endpoint" if host.startswith("169.254.169") else "link_local_address"
+            }
+
+
 def test_r01_finds_a_url_nested_in_another_urls_query_or_in_free_text() -> None:
     nested = _records({"url": "https://proxy.example/fetch?target=http%3A%2F%2F169.254.169.254%2F"})
     assert "metadata_endpoint" in _signals(nested, alr17.RULE_URL)
