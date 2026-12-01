@@ -8,6 +8,7 @@ from typing import Any
 
 from agent_latch import __version__
 from agent_latch.catalog import display_id, gate_entry, gate_label, short_id
+from agent_latch.findings import verdict
 from agent_latch.owasp import (
     OWASP_AGENTIC_TITLE,
     OWASP_AGENTIC_URL,
@@ -17,6 +18,10 @@ from agent_latch.owasp import (
     coverage_status,
 )
 from agent_latch.rules import Finding
+from agent_latch.scan_coverage import ScanCoverage
+
+# Names the JSON layout so a consumer can pin it. Bump on a breaking change to the report shape.
+REPORT_SCHEMA = "agentlatch.report/1"
 
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "unknown": 5}
 _SARIF_LEVEL = {
@@ -35,6 +40,7 @@ def severity_sort_key(finding: Finding) -> tuple[int, str, int]:
 
 def finding_dict(finding: Finding) -> dict[str, Any]:
     result = asdict(finding)
+    result["verdict"] = verdict(finding)
     result["short_id"] = short_id(finding.rule_id)
     result["gate"] = gate_entry(finding.rule_id)
     result["owasp"] = list(finding.owasp)
@@ -54,6 +60,10 @@ def coverage_lines(findings: list[Finding]) -> list[str]:
     return lines
 
 
+def _scan_coverage_lines(scan_coverage: ScanCoverage | None) -> list[str]:
+    return [*scan_coverage.summary_lines(), ""] if scan_coverage is not None else []
+
+
 def json_report(
     findings: list[Finding],
     scanned_path: str,
@@ -62,8 +72,10 @@ def json_report(
     suppressed: int = 0,
     min_severity: str | None = None,
     hidden: int = 0,
+    scan_coverage: ScanCoverage | None = None,
 ) -> str:
     payload = {
+        "report_schema": REPORT_SCHEMA,
         "scanner": {"name": "AgentLatch", "version": __version__},
         "scan_target": scanned_path,
         "manifest": manifest,
@@ -80,6 +92,7 @@ def json_report(
             if dependency_manifests is not None
             else None
         ),
+        "scan_coverage": scan_coverage.as_dict() if scan_coverage is not None else None,
         "findings": [finding_dict(item) for item in findings],
         "owasp_agentic": {
             "title": OWASP_AGENTIC_TITLE,
@@ -100,6 +113,7 @@ def sarif_report(
     suppressed: int = 0,
     min_severity: str | None = None,
     hidden: int = 0,
+    scan_coverage: ScanCoverage | None = None,
 ) -> str:
     rules_by_id: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
@@ -144,6 +158,7 @@ def sarif_report(
                 "properties": {
                     "severity": finding.severity,
                     "confidence": finding.confidence,
+                    "verdict": verdict(finding),
                     "gate": gate,
                     "owasp": list(finding.owasp),
                     "owaspCategories": category_entries(finding.owasp),
@@ -172,6 +187,7 @@ def sarif_report(
                         else "not_requested"
                     ),
                     "owaspAgenticCoverage": coverage(findings),
+                    "scanCoverage": scan_coverage.as_dict() if scan_coverage is not None else None,
                     "suppressedCount": suppressed,
                     "minSeverity": min_severity,
                     "hiddenBelowMinSeverityCount": hidden,
@@ -191,6 +207,7 @@ def text_report(
     suppressed: int = 0,
     min_severity: str | None = None,
     hidden: int = 0,
+    scan_coverage: ScanCoverage | None = None,
 ) -> str:
     header = f"AgentLatch scan: {scanned_path}"
     if manifest is not None:
@@ -216,7 +233,7 @@ def text_report(
             lines.append(
                 "The dependency audit sends package names and versions to the configured vulnerability service; it does not install packages."
             )
-        lines.extend(["", *coverage_lines(findings)])
+        lines.extend(["", *_scan_coverage_lines(scan_coverage), *coverage_lines(findings)])
         return "\n".join(lines)
     lines = [header, f"Findings: {len(findings)}", ""]
     if dependency_manifests is not None:
@@ -241,11 +258,14 @@ def text_report(
                 f"  {finding.path}:{finding.line}:{finding.column}",
                 f"  {finding.message}",
                 f"  Gate: {gate_label(finding.rule_id)}",
-                f"  OWASP Agentic: {owasp_labels(finding)} | confidence: {finding.confidence}",
+                (
+                    f"  OWASP Agentic: {owasp_labels(finding)} | confidence: {finding.confidence}"
+                    f" | verdict: {verdict(finding)}"
+                ),
                 f"  Evidence: {finding.evidence}",
                 "",
             ]
         )
-    lines.extend([*coverage_lines(findings), ""])
+    lines.extend([*_scan_coverage_lines(scan_coverage), *coverage_lines(findings), ""])
     lines.append("Selected static checks only; findings require human review.")
     return "\n".join(lines)

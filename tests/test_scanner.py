@@ -745,6 +745,7 @@ def test_every_rule_maps_only_to_known_owasp_categories() -> None:
         "resilience.py",
         "rogue.py",
         "sandbox.py",
+        "scope.py",
     ):
         tree = ast.parse((source_dir / module).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -772,7 +773,7 @@ def test_every_detector_belongs_to_one_gate_within_its_owasp_categories() -> Non
 
     from agent_latch.gates import alr04, alr16
 
-    assert [gate.id for gate in catalog.GATES] == [f"ALR{n:02d}" for n in range(1, 17)]
+    assert [gate.id for gate in catalog.GATES] == [f"ALR{n:02d}" for n in range(1, 18)]
     assert len(catalog.DETECTORS_BY_ID) == len(catalog.DETECTORS)
     for rule_id in RULE_CATEGORIES:
         assert (rule_id in catalog.DETECTORS_BY_ID) != (rule_id in catalog.DIAGNOSTICS), rule_id

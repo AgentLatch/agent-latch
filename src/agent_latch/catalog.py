@@ -335,6 +335,27 @@ GATES: tuple[Gate, ...] = (
               "write-then-run sequence")),
         ),
     ),
+    Gate(
+        "ALR17",
+        "Tool argument scoping",
+        "Tool arguments cannot reach internal network addresses or files outside the tool's scope",
+        ("ASI02", "ASI03"),
+        ("Art. 15",),
+        detectors=(
+            ("ALR17-S01", "static",
+             ("A tool that fetches a model-chosen URL with no host limit can be pointed at "
+              "internal services or a cloud metadata endpoint")),
+            ("ALR17-S02", "static",
+             ("A tool that opens a model-chosen path with no containment check can reach files "
+              "outside its folder")),
+            ("ALR17-R01", "runtime",
+             ("A tool call whose URL argument targets a loopback, private, link-local or "
+              "metadata address, or hides it, reaches inside the network the agent runs in")),
+            ("ALR17-R02", "runtime",
+             ("A tool call whose path argument climbs out of its folder or names a credential "
+              "file reads or writes what the tool was never meant to serve")),
+        ),
+    ),
 )
 
 # Derived from the gate groups above, flat and in gate order. Never add to this directly.
@@ -358,6 +379,8 @@ DIAGNOSTICS: dict[str, str] = {
     "ALR16-099": "ALR16 per-scan summary",
     "ALR05-R90": "ALR05 could not inspect tool output (no payload recorded, or output was cut)",
     "ALR10-R90": "ALR10 saw a tool call but no payload record (coverage)",
+    "ALR17-090": "ALR17 could not fully inspect a tool-call argument (coverage, never a pass)",
+    "ALR17-099": "ALR17 per-event summary",
 }
 
 # Runtime detectors that cite only a subset of their gate's OWASP categories. Other runtime

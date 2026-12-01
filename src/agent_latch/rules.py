@@ -14,11 +14,19 @@ from typing import Any
 
 from agent_latch.agent_code import scan_agent_code, scan_prompt_yaml
 from agent_latch.astutil import walk
-from agent_latch.findings import Finding, demote_test_findings, is_test_path
+from agent_latch.findings import Finding, cap_by_confidence, demote_test_findings, is_test_path
 from agent_latch.prompts import check_prompt_text
+from agent_latch.scan_coverage import ScanCoverage
 from agent_latch.taint import analyze_untrusted_flows
 
-__all__ = ["DependencyAuditError", "Finding", "audit_requirements", "scan_project"]
+__all__ = [
+    "DependencyAuditError",
+    "Finding",
+    "ScanCoverage",
+    "audit_requirements",
+    "scan_project",
+    "scan_project_with_coverage",
+]
 
 MANIFEST_NAMES = ("agent-manifest.yaml", "agent-manifest.yml")
 # Standalone prompt templates. .md and .txt count only inside a prompts/ (or prompt/) folder.
@@ -52,11 +60,18 @@ def _relative(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
-def scan_python(path: Path, root: Path, source: str) -> list[Finding]:
+def scan_python(
+    path: Path, root: Path, source: str, coverage: ScanCoverage | None = None
+) -> list[Finding]:
     findings: list[Finding] = []
     try:
         tree = ast.parse(source, filename=str(path))
-    except SyntaxError:
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        # A file the parser rejects is not analysed. Say so in the coverage block instead of
+        # letting it look clean. (RecursionError and MemoryError come from hostile nesting; the
+        # scan must survive them.)
+        if coverage is not None:
+            coverage.unparsed_python(_relative(path, root))
         return findings
 
     dataframe_agent_names = {"create_pandas_dataframe_agent"}
@@ -292,54 +307,85 @@ def _is_text(sample: bytes) -> bool:
     return b"\0" not in sample
 
 
-def iter_project_files(root: Path) -> list[Path]:
+def iter_project_files(root: Path, coverage: ScanCoverage | None = None) -> list[Path]:
     """Every regular file under root, minus .git, installed environments, and symlinks.
 
     Symlinks are not followed because they can point outside the project (for example to ~/.ssh).
+    When ``coverage`` is given, each skipped installed environment is recorded in it.
     """
     if root.is_file():
         return [root]
     files: list[Path] = []
     for directory, subdirectories, names in os.walk(root, followlinks=False):
         current = Path(directory)
-        subdirectories[:] = sorted(
-            name
-            for name in subdirectories
-            if name != ".git" and not is_installed_environment(current / name)
-        )
+        kept: list[str] = []
+        for name in sorted(subdirectories):
+            if name == ".git":
+                continue
+            if is_installed_environment(current / name):
+                if coverage is not None:
+                    coverage.environment((current / name).relative_to(root).as_posix())
+                continue
+            kept.append(name)
+        subdirectories[:] = kept
         files.extend(current / name for name in sorted(names))
     return files
 
 
 def scan_project(target: Path, max_file_bytes: int = 1_000_000) -> list[Finding]:
     """Scan every text file under target: source and prompt rules where they apply, secrets everywhere."""
+    return scan_project_with_coverage(target, max_file_bytes)[0]
+
+
+def scan_project_with_coverage(
+    target: Path, max_file_bytes: int = 1_000_000
+) -> tuple[list[Finding], ScanCoverage]:
+    """scan_project, plus a record of what was read, skipped and not parsed."""
     root = target.resolve()
     base = root if root.is_dir() else root.parent
     findings: list[Finding] = []
+    coverage = ScanCoverage(size_limit_bytes=max_file_bytes)
 
-    for path in iter_project_files(root):
+    for path in iter_project_files(root, coverage):
+        coverage.files_seen += 1
+        relative = path.relative_to(base).as_posix()
         try:
-            if path.is_symlink() or not path.is_file() or path.stat().st_size > max_file_bytes:
+            if path.is_symlink():
+                coverage.skip("symlink", relative)
+                continue
+            if not path.is_file():
+                coverage.files_seen -= 1  # a socket, FIFO or device is not a project file
+                continue
+            if path.stat().st_size > max_file_bytes:
+                coverage.skip("too_large", relative)
                 continue
             raw = path.read_bytes()
         except OSError:
+            coverage.skip("unreadable", relative)
             continue
         if not _is_text(raw[:8192]):
+            coverage.skip("binary", relative)
             continue
+        coverage.files_read += 1
         source = raw.decode("utf-8", errors="replace")
         relative_parts = path.relative_to(base).parts
 
         suffix = path.suffix.lower()
         if suffix == ".py":
-            findings.extend(scan_python(path, base, source))
+            coverage.python_files += 1
+            findings.extend(scan_python(path, base, source, coverage))
         elif suffix in {".yaml", ".yml"} and path.name not in MANIFEST_NAMES:
             # Manifests get their own prompt checks in manifest.py; any other YAML may hold prompts.
-            findings.extend(scan_prompt_yaml(_relative(path, base), source))
+            coverage.yaml_files += 1
+            findings.extend(scan_prompt_yaml(relative, source, coverage))
         elif is_prompt_file(relative_parts):
+            coverage.prompt_files += 1
             findings.extend(scan_prompt_file(path, base, source))
         findings.extend(scan_secrets(path, base, source))
 
-    return sorted(findings, key=lambda finding: (finding.path, finding.line, finding.rule_id))
+    findings = cap_by_confidence(findings)
+    findings.sort(key=lambda finding: (finding.path, finding.line, finding.rule_id))
+    return findings, coverage
 
 
 def _requirement_line(path: Path, package_name: str) -> int:
