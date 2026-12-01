@@ -98,7 +98,7 @@ def test_every_scanner_finding_respects_the_cap(tmp_path: Path) -> None:
     (tmp_path / "agent.py").write_text(
         "from crewai import Agent\n"
         "a = Agent(role='r', goal='g', backstory='b', allow_delegation=True)\n"
-        "eval('1')\napi_key = 'abcdEFGH12345678'\n",
+        "eval('1')\napi_key = 'abcdabcdabcd'\n",
         encoding="utf-8",
     )
 

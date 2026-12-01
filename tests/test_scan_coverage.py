@@ -77,7 +77,7 @@ def test_a_python_file_the_parser_rejects_is_listed_but_secrets_are_still_checke
     tmp_path: Path,
 ) -> None:
     (tmp_path / "broken.py").write_text(
-        "def (:\n    pass\napi_key = 'abcdEFGH12345678'\n", encoding="utf-8"
+        "def (:\n    pass\napi_key = 'abcdabcdabcd'\n", encoding="utf-8"
     )
     (tmp_path / "ok.py").write_text(GOOD_PY, encoding="utf-8")
 
