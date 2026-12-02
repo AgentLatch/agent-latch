@@ -28,6 +28,7 @@ A gate is a security outcome AgentLatch checks for, such as "destructive actions
 | `ALR14` | Rogue agent containment | Agents cannot modify their own prompts or config, or spawn agents without limits | `ALR14-S01`, `ALR14-S02`, `ALR14-S03` | `ASI10` | Art. 14, Art. 15 | partial |
 | `ALR15` | Tamper-evident audit trail | The record of what the agent did cannot be altered, deleted or rebuilt unnoticed | `ALR15-R01`, `ALR15-R02` | `ASI10` | Art. 12, Art. 15 | preview (runtime) |
 | `ALR16` | Package installation integrity | Tool-invoked package installs use trusted sources and fixed versions | `ALR16-001`, `ALR16-002`, `ALR16-003`, `ALR16-004` | `ASI04`, `ASI05` | Art. 15 | preview (runtime) |
+| `ALR17` | Tool argument scoping | Tool arguments cannot reach internal network addresses or files outside the tool's scope | `ALR17-S01`, `ALR17-S02`, `ALR17-R01`, `ALR17-R02` | `ASI02`, `ASI03` | Art. 15 | partial |
 
 ## Detectors
 
@@ -94,8 +95,12 @@ Detection details and blind spots for the static rules are in [RULES.md](RULES.m
 | `ALR16-002` | `ALR16` | runtime | The install pulls from a custom index, VCS, URL or local path instead of the trusted source | `ASI04`, `ASI05` |
 | `ALR16-003` | `ALR16` | runtime | The install is unpinned, hashless or a lookalike name, so its content is not fixed | `ASI04`, `ASI05` |
 | `ALR16-004` | `ALR16` | runtime | The install arrives through a pipe-to-shell, chained command or write-then-run sequence | `ASI04`, `ASI05` |
+| `ALR17-S01` | `ALR17` | static | A tool that fetches a model-chosen URL with no host limit can be pointed at internal services or a cloud metadata endpoint | `ASI02`, `ASI03` |
+| `ALR17-S02` | `ALR17` | static | A tool that opens a model-chosen path with no containment check can reach files outside its folder | `ASI02`, `ASI03` |
+| `ALR17-R01` | `ALR17` | runtime | A tool call whose URL argument targets a loopback, private, link-local or metadata address, or hides it, reaches inside the network the agent runs in | `ASI02`, `ASI03` |
+| `ALR17-R02` | `ALR17` | runtime | A tool call whose path argument climbs out of its folder or names a credential file reads or writes what the tool was never meant to serve | `ASI02`, `ASI03` |
 
-Diagnostics report on the scan itself and belong to no gate: `MAN000` manifest could not be read or has an invalid field; `ALR02-090` alr02 could not compare a tool list with an approved baseline (coverage, never a pass); `ALR02-099` alr02 per-comparison summary; `ALR03-090` alr03 could not fully identify an endpoint from its handshake (coverage); `ALR03-099` alr03 per-scan summary; `ALR04-090` alr04 could not inspect enough of a tool definition (coverage); `ALR04-099` alr04 per-scan summary; `ALR16-090` alr16 could not fully inspect a tool-call argument (coverage); `ALR16-099` alr16 per-scan summary; `ALR05-R90` alr05 could not inspect tool output (no payload recorded, or output was cut); `ALR10-R90` alr10 saw a tool call but no payload record (coverage).
+Diagnostics report on the scan itself and belong to no gate: `MAN000` manifest could not be read or has an invalid field; `ALR02-090` alr02 could not compare a tool list with an approved baseline (coverage, never a pass); `ALR02-099` alr02 per-comparison summary; `ALR03-090` alr03 could not fully identify an endpoint from its handshake (coverage); `ALR03-099` alr03 per-scan summary; `ALR04-090` alr04 could not inspect enough of a tool definition (coverage); `ALR04-099` alr04 per-scan summary; `ALR16-090` alr16 could not fully inspect a tool-call argument (coverage); `ALR16-099` alr16 per-scan summary; `ALR05-R90` alr05 could not inspect tool output (no payload recorded, or output was cut); `ALR10-R90` alr10 saw a tool call but no payload record (coverage); `ALR17-090` alr17 could not fully inspect a tool-call argument (coverage, never a pass); `ALR17-099` alr17 per-event summary.
 
 ## Framework references
 

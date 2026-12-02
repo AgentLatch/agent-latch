@@ -6,6 +6,8 @@
 - AG004: a function exposed to the model as a tool runs shell commands, writes or deletes files,
   sends email, writes to a database, or sends HTTP writes, and no approval gate is visible.
 - AG005: an agent is given an unrestricted built-in tool (shell, Python REPL, file system).
+- ALR17-S01 / ALR17-S02 (a tool's URL or file path comes straight from the model with no host or
+  path limit) live in scope.py and reuse this module's tool detection.
 - AG006 / AG007 (human approval disabled, unbounded agent loops) live in oversight.py.
                                                      (ASI02 Tool Misuse and Exploitation; ASI05/ASI03)
 
@@ -33,6 +35,8 @@ from agent_latch.prompts import check_prompt_text
 from agent_latch.resilience import scan_resilience
 from agent_latch.rogue import scan_rogue_agent
 from agent_latch.sandbox import scan_sandbox
+from agent_latch.scan_coverage import ScanCoverage
+from agent_latch.scope import scan_tool_scope
 from agent_latch.taint import MemoryFlow
 from agent_latch.yamlload import LineDict, line_of, load_yaml
 
@@ -189,11 +193,15 @@ _YAML_SYSTEM_KEYS = {"system_prompt", "system_message", "system", "instructions"
 _YAML_PROMPT_KEYS = {"prompt", "user_prompt", "prompt_template", "template", "description", "expected_output"}
 
 
-def scan_prompt_yaml(path: str, source: str) -> list[Finding]:
+def scan_prompt_yaml(
+    path: str, source: str, coverage: ScanCoverage | None = None
+) -> list[Finding]:
     """PRM001/PRM002 over prompt-like keys in any YAML file (CrewAI agents.yaml, prompt libraries)."""
     try:
         data = load_yaml(source)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, RecursionError, MemoryError, ValueError):
+        if coverage is not None:
+            coverage.unparsed_yaml(path)
         return []
     findings: list[Finding] = []
     for mapping in _iter_mappings(data):
@@ -490,9 +498,15 @@ def scan_agent_code(
     tree: ast.Module, path: str, memory_flows: Sequence[MemoryFlow] = ()
 ) -> list[Finding]:
     """Manifest-independent agent checks for one parsed Python file."""
+    analysis = _ToolAnalysis(tree, path)
     return [
         *_PromptCollector(path).visit(tree),
-        *_ToolAnalysis(tree, path).findings(),
+        *analysis.findings(),
+        *scan_tool_scope(
+            [(name, node, bodies) for name, node, bodies, _ in analysis.tools()],
+            analysis.functions,
+            path,
+        ),
         *_builtin_tool_findings(tree, path),
         *scan_oversight(tree, path),
         *memory_write_findings(memory_flows, path),

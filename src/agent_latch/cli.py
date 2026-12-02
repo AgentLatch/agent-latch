@@ -23,9 +23,10 @@ from agent_latch.rules import (
     DependencyAuditError,
     Finding,
     audit_requirements,
-    scan_project,
+    scan_project_with_coverage,
 )
 from agent_latch.runtime.results import report_runtime_results
+from agent_latch.scan_coverage import ScanCoverage
 from agent_latch.suppress import IGNORE_FILE, ConfigError, filter_findings, load_ignore_rules
 
 _EPILOG = """\
@@ -294,6 +295,7 @@ def _render_scan(
     suppressed: int = 0,
     min_severity: str = "info",
     hidden: int = 0,
+    scan_coverage: ScanCoverage | None = None,
 ) -> None:
     target_message = Text("Target: ", style="bold")
     target_message.append(str(target))
@@ -316,6 +318,16 @@ def _render_scan(
     if hidden:
         console.print(f"[dim]{hidden} finding(s) below --min-severity {min_severity} not shown.[/dim]")
     _render_findings(console, findings)
+    _render_scan_coverage(console, scan_coverage)
+
+
+def _render_scan_coverage(console: Console, scan_coverage: ScanCoverage | None) -> None:
+    """What was not analysed is shown in yellow, so a clean table is never read as full coverage."""
+    if scan_coverage is None:
+        return
+    style = "dim" if scan_coverage.complete else "yellow"
+    for line in scan_coverage.summary_lines():
+        console.print(Text(line, style=style))
 
 
 def _write_interactive_report(
@@ -323,6 +335,7 @@ def _write_interactive_report(
     findings: list[Finding],
     target: Path,
     dependency_manifests: int | None,
+    scan_coverage: ScanCoverage | None = None,
 ) -> None:
     report_format = Prompt.ask(
         "Export a machine-readable report?",
@@ -342,9 +355,9 @@ def _write_interactive_report(
         return
 
     report = (
-        json_report(findings, str(target), dependency_manifests)
+        json_report(findings, str(target), dependency_manifests, scan_coverage=scan_coverage)
         if report_format == "json"
-        else sarif_report(findings, str(target), dependency_manifests)
+        else sarif_report(findings, str(target), dependency_manifests, scan_coverage=scan_coverage)
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(report + "\n", encoding="utf-8")
@@ -382,7 +395,7 @@ def interactive_main() -> int:
 
         manifest = find_manifest(target)
         with console.status("[bold cyan]Scanning source and configuration files…"):
-            findings = scan_project(target)
+            findings, scan_coverage = scan_project_with_coverage(target)
             if manifest is not None:
                 findings = dedupe([*scan_manifest(manifest, target), *findings])
 
@@ -401,8 +414,13 @@ def interactive_main() -> int:
         )
 
         console.print()
-        _render_scan(console, findings, target, manifest, dependency_manifests, suppressed)
-        _write_interactive_report(console, findings, target, dependency_manifests)
+        _render_scan(
+            console, findings, target, manifest, dependency_manifests, suppressed,
+            scan_coverage=scan_coverage,
+        )
+        _write_interactive_report(
+            console, findings, target, dependency_manifests, scan_coverage
+        )
         return 0
     except (ManifestError, ConfigError) as exc:
         error_message = Text("Configuration error: ", style="bold red")
@@ -487,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
         manifest = find_manifest(target)
 
     # Source checks always run; a manifest only adds findings and can never hide them.
-    findings = scan_project(target)
+    findings, scan_coverage = scan_project_with_coverage(target)
     if manifest is not None:
         try:
             findings = dedupe([*scan_manifest(manifest, target), *findings])
@@ -526,20 +544,24 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.format == "json":
         report = json_report(
-            findings, str(target), dependency_manifests, manifest_text, suppressed, shown_min, hidden
+            findings, str(target), dependency_manifests, manifest_text, suppressed, shown_min, hidden,
+            scan_coverage,
         )
     elif args.format == "sarif":
         report = sarif_report(
-            findings, str(target), dependency_manifests, manifest_text, suppressed, shown_min, hidden
+            findings, str(target), dependency_manifests, manifest_text, suppressed, shown_min, hidden,
+            scan_coverage,
         )
     else:
         report = text_report(
-            findings, str(target), dependency_manifests, manifest_text, suppressed, shown_min, hidden
+            findings, str(target), dependency_manifests, manifest_text, suppressed, shown_min, hidden,
+            scan_coverage,
         )
 
     if args.format == "text" and not args.output and not args.plain and sys.stdout.isatty():
         _render_scan(
-            Console(), findings, target, manifest, dependency_manifests, suppressed, args.min_severity, hidden
+            Console(), findings, target, manifest, dependency_manifests, suppressed,
+            args.min_severity, hidden, scan_coverage,
         )
     elif args.output:
         output = Path(args.output).expanduser()

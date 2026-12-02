@@ -456,6 +456,8 @@ sequenceDiagram
 | `ALR14-S01` | `ALR14` | Agent writes to its own prompts, instructions, or settings | ASI10 Rogue Agents |
 | `ALR14-S02` | `ALR14` | Agent installs persistence (cron, systemd, launchd, shell profile, SSH keys) | ASI10 Rogue Agents |
 | `ALR14-S03` | `ALR14` | Agent installs packages at runtime | ASI10 Rogue Agents |
+| `ALR17-S01` | `ALR17` | Model-exposed tool fetches a URL taken from its arguments with no host allowlist or private-address check (SSRF) | ASI02 Tool Misuse and Exploitation; ASI03 |
+| `ALR17-S02` | `ALR17` | Model-exposed tool opens a path taken from its arguments with no containment check (path traversal) | ASI02 Tool Misuse and Exploitation; ASI03 |
 
 Rule behavior and known blind spots are documented in [docs/RULES.md](https://github.com/AgentLatch/agent-latch/blob/main/docs/RULES.md).
 
@@ -467,17 +469,24 @@ The monitor-only ALR04 runtime detector IDs are:
 | `ALR04-R02` | `ALR04` | Tool input schema accepts conversation context or credential parameters | ASI01; ASI02; ASI04 |
 | `ALR04-R03` | `ALR04` | Tool name collides with or resembles one listed by another server in the run | ASI01; ASI02; ASI04 |
 
+The monitor-only ALR17 runtime detectors (they read tool-call arguments from the payload file) are:
+
+| Rule | Gate | Detection | OWASP Agentic mapping |
+|---|---|---|---|
+| `ALR17-R01` | `ALR17` | A URL argument that targets a metadata, loopback, private or link-local address, or hides one (number or hex form, mapped IPv6, `user@host`, wildcard DNS, nested URL) | ASI02; ASI03 |
+| `ALR17-R02` | `ALR17` | A path argument that climbs out of its folder (`../`, encoded), holds a NUL byte, or names a credential or system file | ASI02; ASI03 |
+
 Every rule belongs to one **gate**: the security outcome it checks, such as `ALR09` Human approval for sensitive actions. Reports show a rule with its gate, for example `AG006 (ALR09)`. SARIF and JSON keep the full rule ID (`AGENTLATCH-AG006`), and suppressions accept either form. [docs/GATES.md](https://github.com/AgentLatch/agent-latch/blob/main/docs/GATES.md) lists every gate, its detectors (static rules and runtime checks such as ALR04), and how it maps to OWASP and the EU AI Act. These mappings are informational, not a compliance claim.
 
 ## OWASP Agentic Top 10 coverage
 
-How the scanner's rules map to the [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/). This table is the static scanner. The runtime gates also cite categories on a finding (ALR03: ASI02, ASI03, ASI04 and ASI07; ALR04: ASI01, ASI02 and ASI04; ALR10: ASI03). That does not add a scanner check.
+How the scanner's rules map to the [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/). This table is the static scanner. The runtime gates also cite categories on a finding (ALR03: ASI02, ASI03, ASI04 and ASI07; ALR04: ASI01, ASI02 and ASI04; ALR10: ASI03; ALR17: ASI02 and ASI03). That does not add a scanner check.
 
 | ID | Category | Coverage | Rules |
 |---|---|---|---|
 | ASI01 | Agent Goal Hijack | ✅ checks | `AG003`, `PRM001`, `PRM002`, `ALR01-S01` |
-| ASI02 | Tool Misuse and Exploitation | ✅ checks | `PY001`–`PY003`, `AG001`, `AG002`, `AG004`–`AG006`, `MAN001`–`MAN003`, `ALR06-S02`, `ALR12-S01` |
-| ASI03 | Identity and Privilege Abuse | ✅ checks | `AG001`, `AG004`, `AG005`, `SEC001`, `MAN001`–`MAN003`, `ALR03-S01` |
+| ASI02 | Tool Misuse and Exploitation | ✅ checks | `PY001`–`PY003`, `AG001`, `AG002`, `AG004`–`AG006`, `MAN001`–`MAN003`, `ALR06-S02`, `ALR12-S01`, `ALR17-S01`, `ALR17-S02` |
+| ASI03 | Identity and Privilege Abuse | ✅ checks | `AG001`, `AG004`, `AG005`, `SEC001`, `MAN001`–`MAN003`, `ALR03-S01`, `ALR17-S01`, `ALR17-S02` |
 | ASI04 | Agentic Supply Chain Vulnerabilities | ✅ checks | `SEC001`, `DEP001`, `ALR11-S01` |
 | ASI05 | Unexpected Code Execution (RCE) | ✅ checks | `PY001`, `PY002`, `AG002`, `AG004`–`AG006`, `MAN001`, `ALR06-S01`, `ALR06-S02` |
 | ASI06 | Memory & Context Poisoning | 🟨 partial | `ALR13-S01`, `ALR13-S02` |
