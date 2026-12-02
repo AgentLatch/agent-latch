@@ -64,7 +64,7 @@ Prompt file paths are resolved relative to the manifest. A referenced file that 
 | Field | Type | Checked for |
 |---|---|---|
 | `name` | string | Used in finding messages. |
-| `capabilities`, `permissions`, or `scopes` | list | High-risk capabilities (`MAN001`) and wildcards (`MAN002`). |
+| `capabilities`, `permissions`, or `scopes` | list | High-risk capabilities (`MAN001`) and wildcards (`MAN002`). When a tool declares more than one of these keys, all of them are checked. |
 | `requires_approval`, `human_in_the_loop`, or `require_confirmation` | boolean | A true value satisfies `MAN001`. |
 | `endpoint`, `url`, `base_url`, or `server` | string | Marks the tool as remote, enabling the `MAN003` auth check. |
 | `auth` | string | `none`, `false`, `anonymous`, `no`, `off`, or empty triggers `MAN003`; missing triggers it with low confidence. |

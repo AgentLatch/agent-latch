@@ -97,14 +97,30 @@ def _iter_tools(manifest: _LineDict) -> list[_LineDict]:
     return tools
 
 
+def _by_key(pairs: list[tuple[str, str]]) -> str:
+    """'capabilities: a, b; permissions: *' from (key, value) pairs, in first-seen key order."""
+    grouped: dict[str, list[str]] = {}
+    for key, value in pairs:
+        grouped.setdefault(key, []).append(value)
+    return "; ".join(f"{key}: {', '.join(values)}" for key, values in grouped.items())
+
+
 def _check_tool(tool: _LineDict, path: str) -> list[Finding]:
     findings: list[Finding] = []
     name = str(tool.get("name", "<unnamed>"))
-    capability_key = next((key for key in _CAPABILITY_KEYS if key in tool), None)
-    capabilities = [str(item).strip().lower() for item in _as_list(tool.get(capability_key))] if capability_key else []
+    # Every present key is checked, so a wildcard in "permissions" is not hidden by a
+    # "capabilities" list on the same tool. Each value keeps its source key for the evidence.
+    capabilities = [
+        (key, str(item).strip().lower())
+        for key in _CAPABILITY_KEYS
+        if key in tool
+        for item in _as_list(tool.get(key))
+    ]
     approved = any(_truthy(tool.get(key)) for key in _APPROVAL_KEYS)
 
-    wildcards = [cap for cap in capabilities if cap in _WILDCARDS or cap.endswith(":*")]
+    wildcards = [
+        (key, cap) for key, cap in capabilities if cap in _WILDCARDS or cap.endswith(":*")
+    ]
     if wildcards:
         findings.append(
             Finding(
@@ -113,17 +129,17 @@ def _check_tool(tool: _LineDict, path: str) -> list[Finding]:
                 severity="high",
                 message=f"Tool '{name}' declares unbounded permissions. Scope it to the specific actions the agent needs.",
                 path=path,
-                line=_line_of(tool, capability_key or "name"),
+                line=_line_of(tool, wildcards[0][0]),
                 column=1,
                 owasp=("ASI02", "ASI03"),
                 confidence="high",
-                evidence=f"tool '{name}' {capability_key}: {', '.join(wildcards)}",
+                evidence=f"tool '{name}' {_by_key(wildcards)}",
             )
         )
 
-    risky = [cap for cap in capabilities if cap in _HIGH_RISK_CAPABILITIES]
+    risky = [(key, cap) for key, cap in capabilities if cap in _HIGH_RISK_CAPABILITIES]
     if risky and not approved:
-        executes_code = any(cap in _CODE_EXECUTION_CAPABILITIES for cap in risky)
+        executes_code = any(cap in _CODE_EXECUTION_CAPABILITIES for _, cap in risky)
         owasp = ("ASI02", "ASI05", "ASI09") if executes_code else ("ASI02", "ASI03", "ASI09")
         findings.append(
             Finding(
@@ -135,11 +151,11 @@ def _check_tool(tool: _LineDict, path: str) -> list[Finding]:
                     "Require human confirmation or narrow the capability."
                 ),
                 path=path,
-                line=_line_of(tool, capability_key or "name"),
+                line=_line_of(tool, risky[0][0]),
                 column=1,
                 owasp=owasp,
                 confidence="medium",
-                evidence=f"tool '{name}' {capability_key}: {', '.join(risky)}; no {'/'.join(_APPROVAL_KEYS)}",
+                evidence=f"tool '{name}' {_by_key(risky)}; no {'/'.join(_APPROVAL_KEYS)}",
             )
         )
 
