@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from agent_latch import catalog, cli
 from agent_latch.manifest import ManifestError, scan_manifest
 from agent_latch.owasp import ASI_CATEGORIES, RULE_CATEGORIES, coverage, coverage_status
@@ -1171,3 +1173,84 @@ def test_action_summary_has_totals_and_escapes_untrusted_text(tmp_path: Path) ->
     # A crafted path may only appear inside an inline code span, which GitHub renders literally.
     assert summary.count("<img") == 1
     assert "`[click](https:/evil.com)<img src=x>.py:1`" in summary
+
+
+# Dummy values are assembled from fragments so no real-looking secret sits in the repo.
+_PREFIXED_SECRET_CASES = [
+    ('OPENAI_API_KEY = "{v}"', "abcdabcdabcdabcdabcd"),
+    ('AWS_SECRET_ACCESS_KEY = "{v}"', "abcdabcdabcdabcdabcd"),
+    ('DB_PASSWORD = "{v}"', "abcdabcdabcdabcd"),
+    ('self.client_secret = "{v}"', "abcdabcdabcdabcd"),
+    ('TOKEN = "{v}"', "gh" + "p_" + "abcd" * 9),
+    ('KEY = "{v}"', "sk" + "-proj-" + "abcdabcdabcdabcdabcd"),
+]
+
+
+@pytest.mark.parametrize(("template", "value"), _PREFIXED_SECRET_CASES)
+def test_sec001_finds_prefixed_and_token_shaped_secrets(
+    tmp_path: Path, template: str, value: str
+) -> None:
+    (tmp_path / "agent.py").write_text(template.format(v=value) + "\n", encoding="utf-8")
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+    assert len(findings) == 1
+    assert value not in findings[0].evidence + findings[0].message
+
+
+def test_sec001_finds_unquoted_values_only_in_env_files(tmp_path: Path) -> None:
+    value = "abcdabcdabcdabcdabcd"
+    (tmp_path / ".env").write_text(f"OPENAI_API_KEY={value}\n", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text(f"OPENAI_API_KEY={value}\n", encoding="utf-8")
+
+    paths = {f.path for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"}
+
+    assert paths == {".env"}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'OPENAI_API_KEY = os.environ["OPENAI_API_KEY"]',
+        'OPENAI_API_KEY = "your-api-key-here"',
+        'DB_PASSWORD = "changeme123"',
+        'AWS_SECRET_ACCESS_KEY = "<AWS_SECRET_ACCESS_KEY>"',
+        'AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"',
+        'password_field = "abcdabcdabcdabcd"',
+        "See sk-proj-abcdabcdabcdabcdabcd in the docs",
+    ],
+)
+def test_sec001_ignores_placeholders_references_and_prose(tmp_path: Path, line: str) -> None:
+    (tmp_path / "agent.py").write_text(line + "\n", encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+def test_man002_checks_permissions_even_when_capabilities_is_present(tmp_path: Path) -> None:
+    manifest = tmp_path / "agent-manifest.yaml"
+    manifest.write_text(
+        "name: dummy-agent\n"
+        "tools:\n"
+        "  - name: delete_files\n"
+        "    capabilities: [filesystem:write, filesystem:delete]\n"
+        '    permissions: ["*"]\n'
+        "    scopes: [repo:*]\n",
+        encoding="utf-8",
+    )
+
+    findings = scan_manifest(manifest, tmp_path)
+
+    wildcard = next(f for f in findings if f.rule_id == "AGENTLATCH-MAN002")
+    assert wildcard.line == 5
+    assert "permissions: *" in wildcard.evidence and "scopes: repo:*" in wildcard.evidence
+    assert any(f.rule_id == "AGENTLATCH-MAN001" for f in findings)
+
+
+def test_man002_scalar_permissions_next_to_capabilities(tmp_path: Path) -> None:
+    manifest = tmp_path / "agent-manifest.yaml"
+    manifest.write_text(
+        "name: dummy-agent\ntools:\n  - name: t\n    capabilities: [read]\n    permissions: '*'\n",
+        encoding="utf-8",
+    )
+
+    assert any(f.rule_id == "AGENTLATCH-MAN002" for f in scan_manifest(manifest, tmp_path))

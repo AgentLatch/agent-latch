@@ -20,8 +20,11 @@ Changes since v0.6.0. These move into the next release's notes when it is tagged
 - The project scan no longer crashes on, and now records, Python files with hostile nesting.
 - The demo project now also shows `ALR17-S02`.
 - The scan reports a folder it cannot list as a coverage gap (`unreadable_directories`, `complete: false`) instead of dropping it silently.
+- `SEC001` now finds prefixed credential names (`OPENAI_API_KEY`, `AWS_SECRET_ACCESS_KEY`, `DB_PASSWORD`), token-shaped values under any name, and unquoted values in `.env` files (issue #115).
+- `MAN001` and `MAN002` now check `capabilities`, `permissions` and `scopes` together. A wildcard in `permissions` is no longer hidden by a `capabilities` list on the same tool (issue #116).
 
 ## Upgrade notes
 
 - JSON reports gain the top-level fields `report_schema` and `scan_coverage`, and each finding gains `verdict`. Existing fields are unchanged.
 - A newer AgentLatch can report `ALR17-S01` or `ALR17-S02` (medium or high) on a project that had no such findings before. Review them and record accepted ones in `.agent-latch-ignore`.
+- `SEC001` can report credentials it missed before (prefixed names, token-shaped values, unquoted `.env` values). Review them and record accepted ones in `.agent-latch-ignore`.

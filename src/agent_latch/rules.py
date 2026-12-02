@@ -41,8 +41,24 @@ class DependencyAuditError(RuntimeError):
 # Deliberately avoids returning matched secret text as evidence. The optional quote after the key
 # matches JSON and JavaScript object literals.
 _SECRET_ASSIGNMENT = re.compile(
-    r"(?i)\b(?P<key>api[_-]?key|secret(?:[_-]?key)?|password|access[_-]?token|auth[_-]?token)"
+    # The key is the whole identifier and ends in a credential word, so prefixed names such as
+    # OPENAI_API_KEY, AWS_SECRET_ACCESS_KEY and DB_PASSWORD match. It must start at the beginning
+    # of the identifier (a dot is allowed, as in self.api_key), so "mypassword" does not.
+    r"(?i)(?<![\w-])(?P<key>[\w-]*?(?:api[_-]?key|secret(?:[_-]?(?:access[_-]?)?key)?|password"
+    r"|passwd|access[_-]?token|auth[_-]?token))"
     r"\b['\"]?\s*[:=]\s*(?P<quote>['\"])(?P<value>[^'\"\s]{8,})(?P=quote)"
+)
+# Unquoted values, accepted only in .env-style files (OPENAI_API_KEY=sk-...).
+_ENV_ASSIGNMENT = re.compile(
+    r"(?i)^\s*(?:export\s+)?(?P<key>[\w-]*?(?:api[_-]?key|secret(?:[_-]?(?:access[_-]?)?key)?"
+    r"|password|passwd|access[_-]?token|auth[_-]?token))\s*=\s*(?P<value>[^'\"\s#]{8,})"
+)
+# Well-known token shapes, reported whatever the variable is called (TOKEN = "ghp_...").
+# Only after "=" or ":" so prose and documentation that merely mention a token do not match.
+_TOKEN_VALUE = re.compile(
+    r"[:=]\s*['\"]?(?P<value>sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
+    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})"
 )
 # Values that are obviously not real credentials: placeholders, test values, and template
 # references such as ${API_KEY}, {{ secret }}, <token>, or $TOKEN.
@@ -249,6 +265,7 @@ def is_placeholder_secret(value: str, key: str = "", relative_path: str = "") ->
         lowered.startswith(_PLACEHOLDER_PREFIXES)
         or any(part in lowered for part in _PLACEHOLDER_PARTS)
         or len(set(lowered)) <= 2
+        or lowered.endswith("example")
         or (key and _normalize_key(value) == _normalize_key(key))
     ):
         return True
@@ -260,9 +277,16 @@ def scan_secrets(path: Path, root: Path, source: str) -> list[Finding]:
     findings: list[Finding] = []
     relative_path = _relative(path, root)
     in_tests = is_test_path(relative_path)
+    is_env_file = path.name.lower().startswith(".env") or path.suffix.lower() == ".env"
     for line_number, line in enumerate(source.splitlines(), start=1):
         match = _SECRET_ASSIGNMENT.search(line)
-        if not match or is_placeholder_secret(match["value"], match["key"], relative_path):
+        if match is None and is_env_file:
+            match = _ENV_ASSIGNMENT.search(line)
+        if match is None:
+            match = _TOKEN_VALUE.search(line)
+        if not match or is_placeholder_secret(
+            match["value"], match.groupdict().get("key") or "", relative_path
+        ):
             continue
         message = "A credential-like variable appears to contain a literal value. Use a secret manager or environment variable."
         if in_tests:
