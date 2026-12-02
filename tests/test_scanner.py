@@ -395,6 +395,27 @@ def test_inline_ignore_comments_are_rule_specific(tmp_path: Path) -> None:
     assert suppressed == 2
 
 
+def test_ag006_ignore_on_a_multi_line_call_first_line_still_applies(tmp_path: Path) -> None:
+    (tmp_path / "agent.py").write_text(
+        "from autogen import UserProxyAgent\n"
+        "proxy = UserProxyAgent(  # agent-latch: ignore[AG006]\n"
+        "    'ops',\n"
+        "    human_input_mode='NEVER',\n"
+        "    code_execution_config={'work_dir': '.'},\n"
+        ")\n"
+        "options = ClaudeAgentOptions(  # agent-latch: ignore[AG006]\n"
+        "    model='m',\n"
+        "    permission_mode='bypassPermissions',\n"
+        ")\n",
+        encoding="utf-8",
+    )
+
+    findings, suppressed = filter_findings(scan_project(tmp_path), tmp_path, (), inline=True)
+
+    assert [item for item in findings if item.rule_id == "AGENTLATCH-AG006"] == []
+    assert suppressed == 2
+
+
 def test_ignore_file_supports_paths_rules_and_lines(tmp_path: Path, capsys) -> None:
     (tmp_path / "vendor").mkdir()
     (tmp_path / "vendor" / "lib.py").write_text("eval('x')\n", encoding="utf-8")
@@ -1106,9 +1127,9 @@ def test_claude_agent_sdk_approval_bypasses_are_reported(tmp_path: Path) -> None
     findings = [item for item in scan_project(tmp_path) if item.rule_id == "AGENTLATCH-AG006"]
     found = {item.line: (item.severity, item.evidence) for item in findings}
 
-    # The multi-line call is reported on the line that sets can_use_tool, not on the call's first line.
+    # The multi-line call is reported on its first line, where suppressions for AG006 have always gone.
     assert found == {
-        12: ("high", "ClaudeAgentOptions(can_use_tool=allow_everything)"),
+        10: ("high", "ClaudeAgentOptions(can_use_tool=allow_everything)"),
         15: ("medium", "ClaudeAgentOptions(permission_mode='acceptEdits')"),
         16: ("medium", "ClaudeAgentOptions(permission_mode='auto')"),
         17: ("high", "ClaudeAgentOptions(permission_mode='bypassPermissions')"),

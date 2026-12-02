@@ -168,7 +168,8 @@ def _approval_findings(tree: ast.Module, path: str) -> list[Finding]:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             functions.setdefault(node.name, []).append(node)
 
-    # Each finding points at the option's value, so a multi-line call reports the line that sets it.
+    # Each finding points at the call's first line, as AG006 always has: inline ignore comments and
+    # .agent-latch-ignore entries match by line, so moving it would break suppressions users already have.
     for node in walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -179,19 +180,19 @@ def _approval_findings(tree: ast.Module, path: str) -> list[Finding]:
             mode = value.strip().lower() if isinstance(value, str) else None
             if name == "human_input_mode" and value == "NEVER":
                 if _code_execution_enabled(options):
-                    add(option, "high", ("ASI09", "ASI05"), f'{callee}(human_input_mode="NEVER", code execution on)',
+                    add(node, "high", ("ASI09", "ASI05"), f'{callee}(human_input_mode="NEVER", code execution on)',
                         f"{callee} runs model-written code with no human in the loop.")
             elif name in _AUTO_APPROVE_KWARGS and value is True:
-                add(option, "high", ("ASI09", "ASI02"), f"{callee}({name}=True)",
+                add(node, "high", ("ASI09", "ASI02"), f"{callee}({name}=True)",
                     f"{name}=True approves the agent's actions automatically.")
             elif name == "permission_mode" and mode in _PARTIAL_PERMISSION_MODES:
-                add(option, "medium", ("ASI09", "ASI02"), f"{callee}({name}={value!r})",
+                add(node, "medium", ("ASI09", "ASI02"), f"{callee}({name}={value!r})",
                     f"{name}={value!r} {_PARTIAL_PERMISSION_MODES[mode]}")
             elif name in _APPROVAL_MODE_KWARGS and mode in _NO_APPROVAL_VALUES:
-                add(option, "high", ("ASI09", "ASI02"), f"{callee}({name}={value!r})",
+                add(node, "high", ("ASI09", "ASI02"), f"{callee}({name}={value!r})",
                     f"{name}={value!r} lets the agent act without asking a human.")
             elif name == "can_use_tool" and (callback := _always_allow_callback(option, functions)):
-                add(option, "high", ("ASI09", "ASI02"), f"{callee}(can_use_tool={callback})",
+                add(node, "high", ("ASI09", "ASI02"), f"{callee}(can_use_tool={callback})",
                     (f"The can_use_tool callback {callback} returns PermissionResultAllow() for every "
                      "tool call, so the approval step never says no."))
     return results
