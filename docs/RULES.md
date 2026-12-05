@@ -65,6 +65,22 @@ Bare `token` and `key` names are labeled benign by policy (the rule does not use
 - Git history: a secret removed from the working tree is not seen. Use a history scanner such as Gitleaks for that.
 - Whether a secret is live. Nothing is checked over the network.
 
+### Blind set
+
+A second set, [`tests/static_fixtures/alr10_static_fresh.json`](../tests/static_fixtures/alr10_static_fresh.json) (96 cases: 50 secrets, 46 benign), was written by a separate agent from the ticket alone, without reading the rules, the code, the tests or the first set, and committed unchanged after the rules were frozen. The rules were not tuned on it. [`tests/test_alr10_static_fresh.py`](../tests/test_alr10_static_fresh.py) asserts every outcome.
+
+| Measurement | Recall | False-positive rate |
+|---|---|---|
+| Blind set, rules frozen | 42/50 (84%) | 0/46 (0%) |
+
+Recall is **under the 85% target** on this set. The test marks the target as an expected failure, so it stays visible until the rules meet it. The eight misses:
+
+- Three URLs whose host is under `example.com` (`ALR10-S02` skips those as documentation hosts).
+- A Python subscript assignment, `app.config["SECRET_KEY"] = "..."`, and a PHP `define('DB_PASSWORD', '...')`: `SEC001` needs `=` or `:` right after the name.
+- A Google API key as the text of an Android XML element (`>AIza...<`): token shapes are read after `=`, `:`, a quote, a backtick or `Bearer `.
+- `export DB_PASSWORD=...` in a shell script: unquoted values are read only in `.env` and config files.
+- A GitHub token in a sentence in a Markdown file: the prose rule above takes it for documentation.
+
 A clean scan means only that these patterns were not found. It is not a guarantee that the project holds no secrets.
 
 ## Runtime ALR04 checks
