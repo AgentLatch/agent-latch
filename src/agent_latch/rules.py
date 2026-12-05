@@ -81,6 +81,30 @@ _CONFIG_REFERENCE_PREFIXES = (
 )
 # An upper-case NAME_LIKE_THIS value names an environment variable to read the secret from.
 _ENV_VAR_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
+# ALR10-S01: the opening line of a PEM or PGP private-key block. PUBLIC KEY and CERTIFICATE blocks
+# do not match. A marker alone (a docstring, a regex) is not enough: a body must follow.
+_PRIVATE_KEY_BEGIN = re.compile(
+    r"-----BEGIN (?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED) )?PRIVATE KEY(?: BLOCK)?-----"
+)
+# The body on the same line after an escaped newline, as in a service-account JSON string.
+_INLINE_KEY_BODY = re.compile(r"[ \t]*(?:\\r)?\\n[ \t]*(?P<body>[A-Za-z0-9+/]{20,})")
+# A body line: base64 only, optionally inside a string literal (`"MIIE...\n"`, `'MIIE...',`).
+_KEY_BODY_LINE = re.compile(
+    r"[ \t]*[bru]?['\"`]?(?P<body>[A-Za-z0-9+/]{20,256}={0,2})(?:\\n)?['\"`]?[ \t]*[,;+\\]?[ \t]*"
+)
+# PEM and armor headers that can sit between the marker and the body (Proc-Type:, Version:).
+_KEY_HEADER_LINE = re.compile(r"[ \t]*[A-Za-z][\w-]{0,40}:[ \t].*")
+# ALR10-S02: user:password@ in a URL. Bounded, so a long line cannot make it backtrack.
+_URL_CREDENTIALS = re.compile(
+    r"(?i)(?<![\w+.-])(?:https?|s?ftp|postgres(?:ql)?|mysql|mongodb|rediss?|amqps?)"
+    r"(?:\+[a-z0-9]{1,20})?://(?P<user>[^\s:/@'\"<>`]{0,128}):(?P<password>[^\s/@'\"<>`]{0,256})"
+    r"@(?P<host>[^\s/:@'\"<>`?#]{1,253})"
+)
+# Passwords that only show where a password goes, as in documentation (user:pass@host).
+_URL_PLACEHOLDER_PASSWORDS = frozenset(
+    {"password", "pass", "passwd", "pwd", "secret", "changeme", "pw"}
+)
+_URL_PLACEHOLDER_HOSTS = frozenset({"host", "hostname", "server", "domain"})
 # Well-known token shapes, reported whatever the variable is called (TOKEN = "ghp_...").
 # Only after "=" or ":", or right after an opening quote (Client("glpat-...")), so prose and
 # documentation that merely mention a token do not match. Each vendor shape is anchored on its
@@ -351,13 +375,94 @@ def _credential_match(
     return None
 
 
+def _has_private_key_body(lines: list[str], index: int, marker_end: int) -> bool:
+    """True when key material follows the BEGIN marker at lines[index], inline or below it."""
+    inline = _INLINE_KEY_BODY.match(lines[index], marker_end)
+    if inline is not None:
+        return not is_placeholder_secret(inline["body"])
+    for following in lines[index + 1 : index + 8]:
+        if not following.strip() or _KEY_HEADER_LINE.fullmatch(following):
+            continue
+        body = _KEY_BODY_LINE.fullmatch(following)
+        return body is not None and not is_placeholder_secret(body["body"])
+    return False
+
+
+def _is_placeholder_host(host: str) -> bool:
+    """A documentation host (host, example.com, <host>, ${HOST}). Short real names such as db pass."""
+    return (
+        host in _URL_PLACEHOLDER_HOSTS
+        or host.startswith(("example.", "your", "<", "$", "{", "%"))
+        or host.endswith((".example", ".invalid", ".example.com", ".example.org", ".example.net"))
+    )
+
+
+def _url_credentials(line: str) -> re.Match[str] | None:
+    """The first URL on the line carrying a real-looking user:password, or None."""
+    for match in _URL_CREDENTIALS.finditer(line):
+        password, user, host = match["password"], match["user"], match["host"].lower()
+        if (
+            len(password) < 4
+            or password.lower() in _URL_PLACEHOLDER_PASSWORDS
+            or password.startswith("%")
+            or is_placeholder_secret(password, user)
+            or _is_placeholder_host(host)
+        ):
+            continue
+        return match
+    return None
+
+
 def scan_secrets(path: Path, root: Path, source: str) -> list[Finding]:
     findings: list[Finding] = []
     relative_path = _relative(path, root)
     in_tests = is_test_path(relative_path)
     is_env_file = path.name.lower().startswith(".env") or path.suffix.lower() == ".env"
     is_config_file = path.suffix.lower() in _CONFIG_SUFFIXES
-    for line_number, line in enumerate(source.splitlines(), start=1):
+    lines = source.splitlines()
+    for index, line in enumerate(lines):
+        line_number = index + 1
+        key_block = _PRIVATE_KEY_BEGIN.search(line)
+        if key_block is not None and _has_private_key_body(lines, index, key_block.end()):
+            findings.append(
+                Finding(
+                    rule_id="ALR10-S01",
+                    title="Private key in the project",
+                    severity="high",
+                    message=(
+                        "A private-key block is stored in the project. Anyone who can read the code "
+                        "or the agent's context can use it. Move it to a secret manager or a file "
+                        "outside the repository, and rotate it if it was ever committed or shared."
+                    ),
+                    path=relative_path,
+                    line=line_number,
+                    column=key_block.start() + 1,
+                    owasp=("ASI03", "ASI04"),
+                    confidence="high",
+                    evidence="private key block; contents redacted",
+                )
+            )
+        url = _url_credentials(line)
+        if url is not None:
+            findings.append(
+                Finding(
+                    rule_id="ALR10-S02",
+                    title="Credentials embedded in a URL",
+                    severity="high",
+                    message=(
+                        "A URL in this file carries a user name and password. Read the password "
+                        "from a secret manager or environment variable and build the URL at "
+                        "runtime, and rotate it if this file was ever committed or shared."
+                    ),
+                    path=relative_path,
+                    line=line_number,
+                    column=url.start() + 1,
+                    owasp=("ASI03", "ASI04"),
+                    confidence="medium",
+                    evidence="credentials embedded in a URL; value redacted",
+                )
+            )
+            continue  # ALR10-S02 is the more specific finding; do not report SEC001 too
         match = _credential_match(line, relative_path, is_env_file, is_config_file)
         if match is None:
             continue
@@ -378,7 +483,7 @@ def scan_secrets(path: Path, root: Path, source: str) -> list[Finding]:
                 evidence="credential-like assignment; value redacted",
             )
         )
-    return findings
+    return demote_test_findings(findings, relative_path)
 
 
 # Installed environments hold third-party packages, not project code. A folder is skipped only when

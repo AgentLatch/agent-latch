@@ -239,6 +239,10 @@ GATES: tuple[Gate, ...] = (
             ("AGENTLATCH-SEC001", "static",
              ("A secret in the project can be read by the agent, its prompts or anyone with the "
               "code")),
+            ("ALR10-S01", "static",
+             "A private key in the project lets anyone with the code act as its owner"),
+            ("ALR10-S02", "static",
+             "A password inside a connection URL is exposed wherever the URL is logged or shared"),
             ("ALR10-R01", "runtime",
              "A credential sent with a tool call crosses to that tool's server and its logs"),
             ("ALR10-R02", "runtime",

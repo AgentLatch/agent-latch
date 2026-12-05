@@ -275,6 +275,26 @@ def test_alr17_findings_validate_and_name_their_gate(tmp_path: Path) -> None:
     assert finding["verdict"] == "probable"
 
 
+def test_alr10_static_findings_validate_and_name_their_gate(tmp_path: Path) -> None:
+    dashes = "-" * 5
+    (tmp_path / "deploy.key").write_text(
+        f"{dashes}BEGIN PRIVATE KEY{dashes}\n{'QUJDRA12' * 8}\n{dashes}END PRIVATE KEY{dashes}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "db.py").write_text(
+        'URL = "postgres://app:' + "abcd" + 'abcd1234@db/app"\n', encoding="utf-8"
+    )
+
+    data = _report(tmp_path)
+
+    validate(data, schema.REPORT_SCHEMA, schema.REPORT_SCHEMA)
+    gates = {f["rule_id"]: f["gate"] for f in data["findings"]}
+    assert gates == {
+        "ALR10-S01": {"id": "ALR10", "name": "Secret hygiene"},
+        "ALR10-S02": {"id": "ALR10", "name": "Secret hygiene"},
+    }
+
+
 @pytest.mark.parametrize(
     "mutate",
     [

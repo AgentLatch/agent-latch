@@ -1365,6 +1365,215 @@ def test_sec001_ignores_bare_token_key_and_id(tmp_path: Path, name: str) -> None
     assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
 
 
+# PEM pieces assembled at run time; the body is a low-entropy placeholder, not key material.
+_DASHES = "-" * 5
+_KEY_BODY = "QUJDRA12" * 8
+
+
+def _pem(label: str, body: str | None = _KEY_BODY) -> str:
+    lines = [f"{_DASHES}BEGIN {label}{_DASHES}"]
+    if body is not None:
+        lines += [body, body[:40]]
+    return "\n".join([*lines, f"{_DASHES}END {label}{_DASHES}", ""])
+
+
+@pytest.mark.parametrize("kind", ["", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED "])
+def test_alr10_s01_finds_private_key_blocks(tmp_path: Path, kind: str) -> None:
+    (tmp_path / "deploy.key").write_text(_pem(f"{kind}PRIVATE KEY"), encoding="utf-8")
+
+    (finding,) = [f for f in scan_project(tmp_path) if f.rule_id == "ALR10-S01"]
+
+    assert (finding.severity, finding.confidence, finding.line) == ("high", "high", 1)
+    assert finding.evidence == "private key block; contents redacted"
+    assert _KEY_BODY[:20] not in finding.message + finding.evidence
+
+
+def test_alr10_s01_finds_pgp_blocks_and_inline_json_keys(tmp_path: Path) -> None:
+    pgp = _pem("PGP PRIVATE KEY BLOCK").replace("\n", "\nVersion: GnuPG v2\n\n", 1)
+    (tmp_path / "signing.asc").write_text(pgp, encoding="utf-8")
+    inline = f"{_DASHES}BEGIN PRIVATE KEY{_DASHES}\\n{_KEY_BODY}\\n{_DASHES}END PRIVATE KEY{_DASHES}"
+    (tmp_path / "sa.json").write_text(
+        '{\n  "type": "service_account",\n  "private_' + f'key": "{inline}\\n"\n}}\n', "utf-8"
+    )
+
+    found = {(f.path, f.line) for f in scan_project(tmp_path) if f.rule_id == "ALR10-S01"}
+
+    assert found == {("signing.asc", 1), ("sa.json", 3)}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _pem("PUBLIC KEY"),
+        _pem("CERTIFICATE"),
+        _pem("RSA PUBLIC KEY"),
+        _pem("RSA PRIVATE KEY", body=None),
+        _pem("RSA PRIVATE KEY", body="..."),
+        _pem("PRIVATE KEY", body="X" * 64),
+        f'PEM = re.compile(r"{_DASHES}BEGIN (RSA )?PRIVATE KEY{_DASHES}")\nprint(PEM)\n',
+        (
+            f'"""Reads a file that starts with {_DASHES}BEGIN PRIVATE KEY{_DASHES}\n'
+            'and returns the parsed key."""\n'
+        ),
+    ],
+)
+def test_alr10_s01_ignores_public_material_and_bare_markers(tmp_path: Path, text: str) -> None:
+    (tmp_path / "keys.py").write_text(text, encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "ALR10-S01"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgres://billing:" + _PLAIN_VALUE + "@db.internal:5432/billing",
+        "postgresql+psycopg2://app:" + _PLAIN_VALUE + "@db/app",
+        "mongodb+srv://app:" + _PLAIN_VALUE + "@cluster0.internal/app",
+        "redis://:" + _PLAIN_VALUE + "@cache:6379/0",
+        "amqp://worker:" + _PLAIN_VALUE + "@mq.internal:5672/jobs",
+        "https://deploy:" + _PLAIN_VALUE + "@git.internal.corp/team/repo.git",
+        "mysql://api:" + _PLAIN_VALUE + "@mysql:3306/api",
+        "sftp://upload:" + _PLAIN_VALUE + "@files.internal/in",
+    ],
+)
+def test_alr10_s02_finds_credentials_in_urls(tmp_path: Path, url: str) -> None:
+    (tmp_path / "settings.py").write_text(f'DATABASE_URL = "{url}"\n', encoding="utf-8")
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id.startswith(("ALR10", "AGENTLATCH-SEC"))]
+
+    assert [(f.rule_id, f.severity, f.confidence) for f in findings] == [
+        ("ALR10-S02", "high", "medium")
+    ]
+    assert findings[0].evidence == "credentials embedded in a URL; value redacted"
+    for part in (_PLAIN_VALUE, url.split("@")[1].split("/")[0], url.split("//")[1].split(":")[0]):
+        if part:
+            assert part not in findings[0].message + findings[0].evidence
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgres://user:${DB_PASS}@db:5432/app",
+        "postgres://username:password@localhost:5432/mydb",
+        "postgres://user:pass@host/db",
+        "postgres://app:" + _PLAIN_VALUE + "@example.com/db",
+        "<http://host/path>",
+        "https://ci@github.com/org/repo.git",
+        "redis://:@cache:6379",
+        "redis://:abc@cache:6379",
+        "postgresql://{user}:{password}@{host}/{db}",
+        "postgresql://%s:%s@%s/%s",
+        "amqp://guest:guest@localhost:5672//",
+        "ssh://git@github.com:22/org/repo.git",
+        "http://localhost:8080/api",
+    ],
+)
+def test_alr10_s02_ignores_references_placeholders_and_plain_urls(tmp_path: Path, url: str) -> None:
+    (tmp_path / "settings.py").write_text(f'URL = "{url}"\n', encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "ALR10-S02"]
+
+
+@pytest.mark.parametrize("name", ["tests/fixtures/keys.py", "test_keys.py", "web/keys.spec.ts"])
+def test_new_alr10_findings_are_low_in_test_files(tmp_path: Path, name: str) -> None:
+    target = tmp_path / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        _pem("RSA PRIVATE KEY")
+        + f'URL = "postgres://app:{_PLAIN_VALUE}@db/app"\n'
+        + f"api_key: {_VENDOR_TOKENS['gitlab']}\n",
+        encoding="utf-8",
+    )
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id.startswith(("ALR10", "AGENTLATCH-SEC"))]
+
+    assert {f.rule_id for f in findings} == {"ALR10-S01", "ALR10-S02", "AGENTLATCH-SEC001"}
+    assert {(f.severity, f.confidence) for f in findings} == {("low", "low")}
+
+
+_LEAK_CASES = {
+    "SEC001": ("config.yaml", "api_key: " + "zqzq" + "wvwv5656", "zqzqwvwv5656"),
+    "SEC001 token": ("ci.yml", "token: " + _VENDOR_TOKENS["gitlab"], _VENDOR_TOKENS["gitlab"]),
+    "ALR10-S01": ("id_rsa", _pem("RSA PRIVATE KEY", body="ZQZQWVWV" * 8), "ZQZQWVWV"),
+    "ALR10-S02": ("db.py", 'URL = "postgres://zqusr:zqzqwvwv77@zqhost.internal/db"\n', "zq"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_LEAK_CASES))
+def test_no_new_alr10_value_reaches_any_report(tmp_path: Path, case: str) -> None:
+    from agent_latch.action_summary import render_summary
+
+    name, text, marker = _LEAK_CASES[case]
+    (tmp_path / name).write_text(text + "\n", encoding="utf-8")
+    findings = [f for f in scan_project(tmp_path) if f.rule_id.startswith(("ALR10", "AGENTLATCH-SEC"))]
+    assert findings, case
+
+    sarif = sarif_report(findings, str(tmp_path))
+    outputs = [
+        text_report(findings, str(tmp_path)),
+        json_report(findings, str(tmp_path)),
+        sarif,
+        render_summary(json.loads(sarif)["runs"][0], "high", "1"),
+    ]
+    for output in outputs:
+        assert marker.lower() not in output.lower(), case
+
+
+def test_new_alr10_rules_scan_folders_named_like_environments(tmp_path: Path) -> None:
+    for folder in ("venv", "config", "tests", "node_modules"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "key.pem").write_text(_pem("PRIVATE KEY"), encoding="utf-8")
+
+    found = {f.path for f in scan_project(tmp_path) if f.rule_id == "ALR10-S01"}
+
+    assert found == {f"{folder}/key.pem" for folder in ("venv", "config", "tests", "node_modules")}
+
+
+def test_new_alr10_findings_need_project_ignores_to_be_suppressed(tmp_path: Path, capsys) -> None:
+    (tmp_path / "a.key").write_text(_pem("PRIVATE KEY"), encoding="utf-8")
+    (tmp_path / "b.py").write_text(
+        f'URL = "postgres://app:{_PLAIN_VALUE}@db/app"  # agent-latch: ignore\n', encoding="utf-8"
+    )
+    (tmp_path / ".agent-latch-ignore").write_text("ALR10-S01 a.key\n", encoding="utf-8")
+    scan = ["scan", str(tmp_path), "--format", "json", "--fail-on", "high"]
+
+    assert cli.main(scan) == 1
+    rules = {item["rule_id"] for item in json.loads(capsys.readouterr().out)["findings"]}
+    assert rules == {"ALR10-S01", "ALR10-S02"}
+
+    assert cli.main([*scan, "--project-ignores"]) == 0
+    assert json.loads(capsys.readouterr().out)["findings"] == []
+
+    operator = tmp_path.parent / f"{tmp_path.name}-operator-ignore"
+    operator.write_text("ALR10-S01 a.key\nALR10-S02 b.py\n", encoding="utf-8")
+    assert cli.main([*scan, "--ignore-file", str(operator)]) == 0
+    capsys.readouterr()
+    assert cli.main([*scan, "--exclude", "a.key", "--exclude", "b.py"]) == 0
+
+
+def test_secret_rules_stay_fast_on_a_hostile_one_megabyte_file(tmp_path: Path) -> None:
+    import time
+
+    chunks = [
+        "api_key: " + "a" * 4000,
+        "-" * 4000,
+        "postgres://" + "a:" * 2000 + "@",
+        "x=" + " " * 4000 + "sk",
+        "a-" * 2000,
+        "password" * 500,
+        ("'" + "SK" + "a" * 40) * 50,
+    ]
+    lines: list[str] = []
+    while sum(len(line) + 1 for line in lines) < 990_000:
+        lines.extend(chunks)
+    (tmp_path / "hostile.yaml").write_text("\n".join(lines)[:999_000], encoding="utf-8")
+
+    started = time.perf_counter()
+    scan_project(tmp_path)
+
+    assert time.perf_counter() - started < 5
+
+
 def test_man002_checks_permissions_even_when_capabilities_is_present(tmp_path: Path) -> None:
     manifest = tmp_path / "agent-manifest.yaml"
     manifest.write_text(
