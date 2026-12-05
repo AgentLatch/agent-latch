@@ -284,7 +284,7 @@ Runtime gates are monitor-only plugins in `agent_latch/gates/` (one module per g
 4. **Never put secret values in evidence, messages, or reports.**
 5. Add a positive test and, where relevant, a negative (non-finding) test in `tests/test_scanner.py` using `tmp_path` fixtures.
 6. Document the rule in `docs/RULES.md` and in the rule tables in `README.md` and this file (with its gate), and regenerate `docs/GATES.md`.
-7. If the demo project should show it, update `examples/vulnerable-agent/` (code, README, and `agent-latch.sarif`).
+7. If the demo project should show it, update `examples/vulnerable-agent/` (code and README). There is no committed `agent-latch.sarif` (`*.sarif` is ignored by git); CI checks the SARIF the Action writes in `action-smoke-test`.
 8. Make sure the repo's own self-scan (`agent-latch scan . --fail-on high --project-ignores`) still passes. Add any intentional test fixtures to `.agent-latch-ignore` instead of weakening rules.
 
 ## Conventions

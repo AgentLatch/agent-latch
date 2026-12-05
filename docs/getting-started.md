@@ -121,7 +121,7 @@ for d in ~/projects/agents/*/; do agent-latch scan "$d"; done
 
 | Files | Checks |
 |---|---|
-| `*.py` | Source rules (`PY*`, `AG*`), prompts written in code (`PRM*`), and secrets (`SEC001`) |
+| `*.py` | Source rules (`PY*`, `AG*`), prompts written in code (`PRM*`), and secrets (`SEC001`, `ALR10-S01`, `ALR10-S02`) |
 | `*.yaml`, `*.yml` | Prompt-like keys such as `system_prompt`, `instructions`, `goal`, `backstory`, `prompt` (`PRM*`), and secrets |
 | `*.prompt`, `*.prompty`, `*.j2`, `*.jinja`, `*.jinja2`, and `*.md`/`*.txt` inside a `prompts/` folder | Prompt rules (`PRM*`) and secrets |
 | `*.toml`, `*.ini`, `*.cfg`, `*.conf`, `*.properties`, `*.txt`, `.env*` | Secrets (`SEC001`, `ALR10-S01`, `ALR10-S02`); unquoted values are read in `.env` and config files, not in `.txt` |

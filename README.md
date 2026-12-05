@@ -138,7 +138,7 @@ Suppressions written inside the scanned project (`.agent-latch-ignore`, inline i
 **See the result:** the terminal shows each finding with its rule, file and line, and OWASP mapping. This is real output for the example above (shortened):
 
 ```text
-Findings: 12
+Findings: 15
 
 [HIGH] MAN001 (ALR09) High-risk tool without human approval
   agent-manifest.yaml:29:1
