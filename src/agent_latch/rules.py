@@ -41,8 +41,9 @@ class DependencyAuditError(RuntimeError):
 # Words a credential name ends in. Bare "token", "key" and "id" are left out on purpose: they name
 # too many harmless things, and real tokens are caught by their shape (_TOKEN_VALUE) instead.
 _CREDENTIAL_WORDS = (
-    r"api[_-]?key|secret(?:[_-]?(?:access[_-]?)?key)?|password|passwd|access[_-]?token"
-    r"|auth[_-]?token"
+    r"api[_-]?key|secret(?:[_-]?(?:access[_-]?)?key)?|password|passwd|pwd|passphrase"
+    r"|access[_-]?token|auth[_-]?token|auth[_-]?key|bearer[_-]?token|private[_-]?key"
+    r"|signing[_-]?key|encryption[_-]?key"
 )
 # Deliberately avoids returning matched secret text as evidence. The optional quote after the key
 # matches JSON and JavaScript object literals.
@@ -81,18 +82,32 @@ _CONFIG_REFERENCE_PREFIXES = (
 # An upper-case NAME_LIKE_THIS value names an environment variable to read the secret from.
 _ENV_VAR_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
 # Well-known token shapes, reported whatever the variable is called (TOKEN = "ghp_...").
-# Only after "=" or ":" so prose and documentation that merely mention a token do not match.
-_TOKEN_VALUE = re.compile(
-    r"[:=]\s*['\"]?(?P<value>sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}"
-    r"|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
-    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})"
+# Only after "=" or ":", or right after an opening quote (Client("glpat-...")), so prose and
+# documentation that merely mention a token do not match. Each vendor shape is anchored on its
+# prefix and has a minimum length; fixed-length shapes must end there, so a UUID or a hash with a
+# similar start is not taken for a token. Stripe test (sk_test_) and publishable (pk_live_) keys
+# are not secrets and do not match.
+_TOKEN_SHAPES = (
+    r"sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
+    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+    r"|[rs]k_live_[A-Za-z0-9]{24,}"  # Stripe live secret and restricted keys
+    r"|AIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])"  # Google API key
+    r"|hf_[A-Za-z0-9]{30,}"  # Hugging Face
+    r"|npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])"  # npm
+    r"|SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"  # SendGrid
+    r"|SK[0-9a-fA-F]{32}(?![0-9A-Za-z])"  # Twilio API key SID
+    r"|glpat-[A-Za-z0-9_-]{20,}"  # GitLab personal access token
 )
+_TOKEN_VALUE = re.compile(rf"(?:[:=]\s*['\"]?|['\"])(?P<value>{_TOKEN_SHAPES})")
 # Values that are obviously not real credentials: placeholders, test values, and template
 # references such as ${API_KEY}, {{ secret }}, <token>, or $TOKEN.
 _PLACEHOLDER_PREFIXES = (
     "your", "test", "fake", "dummy", "mock", "example", "sample", "placeholder", "changeme",
     "not-", "not_", "my-", "my_", "replace", "insert", "xxx", "***", "<", "${", "{{", "{", "%(", "$",
 )
+# Stripe test-mode keys and publishable keys are meant to be shared, so they are not secrets.
+_NON_SECRET_KEY_PREFIXES = ("sk_test_", "rk_test_", "pk_test_", "pk_live_")
 # "\\u" catches JSON-escaped text, such as translated UI labels.
 _PLACEHOLDER_PARTS = ("...", "xxxx", "****", "redacted", "placeholder", "\\u")
 # UI translation folders map keys like "password" to words; letter-only values there are labels.
@@ -290,6 +305,7 @@ def is_placeholder_secret(value: str, key: str = "", relative_path: str = "") ->
     lowered = value.lower()
     if (
         lowered.startswith(_PLACEHOLDER_PREFIXES)
+        or lowered.startswith(_NON_SECRET_KEY_PREFIXES)
         or any(part in lowered for part in _PLACEHOLDER_PARTS)
         or len(set(lowered)) <= 2
         or lowered.endswith("example")

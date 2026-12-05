@@ -1291,6 +1291,80 @@ def test_sec001_config_values_allow_list_items_and_inline_comments(tmp_path: Pat
     assert [f.line for f in findings] == [2, 4]
 
 
+# Vendor token shapes, built from fragments (prefix + low-entropy body) so Gitleaks sees none.
+_VENDOR_TOKENS = {
+    "stripe live": "sk_" + "live_" + "abcd1234" * 3,
+    "stripe restricted": "rk_" + "live_" + "abcd1234" * 3,
+    "google": "AI" + "za" + ("abcd1234" * 5)[:35],
+    "hugging face": "hf" + "_" + ("abcd1234" * 4)[:30],
+    "npm": "npm" + "_" + ("abcd1234" * 5)[:36],
+    "sendgrid": "SG" + "." + ("abcd1234" * 3)[:22] + "." + ("abcd1234" * 6)[:43],
+    "twilio": "S" + "K" + "abcd1234" * 4,
+    "gitlab": "glp" + "at-" + ("abcd1234" * 3)[:20],
+}
+
+
+@pytest.mark.parametrize("vendor", sorted(_VENDOR_TOKENS))
+@pytest.mark.parametrize("template", ['VALUE = "{v}"', "value: {v}", 'Client("{v}")'])
+def test_sec001_finds_vendor_token_shapes(tmp_path: Path, vendor: str, template: str) -> None:
+    token = _VENDOR_TOKENS[vendor]
+    (tmp_path / "client.py").write_text(template.format(v=token) + "\n", encoding="utf-8")
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+    assert len(findings) == 1
+    assert token not in findings[0].evidence + findings[0].message
+
+
+@pytest.mark.parametrize("vendor", sorted(_VENDOR_TOKENS))
+def test_sec001_ignores_vendor_tokens_in_prose(tmp_path: Path, vendor: str) -> None:
+    (tmp_path / "README.md").write_text(
+        f"See {_VENDOR_TOKENS[vendor]} in the docs.\n", encoding="utf-8"
+    )
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+@pytest.mark.parametrize("prefix", ["sk_" + "test_", "pk_" + "live_", "pk_" + "test_"])
+@pytest.mark.parametrize("template", ['stripe_secret_key = "{v}"', "stripe: {v}", 'KEY = "{v}"'])
+def test_sec001_ignores_stripe_test_and_publishable_keys(
+    tmp_path: Path, prefix: str, template: str
+) -> None:
+    value = prefix + "abcd1234" * 3
+    (tmp_path / "pay.py").write_text(template.format(v=value) + "\n", encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+def test_sec001_token_shapes_do_not_match_uuids_or_hashes(tmp_path: Path) -> None:
+    (tmp_path / "ids.py").write_text(
+        'request_id = "123e4567-e89b-12d3-a456-426614174000"\n'
+        f'checksum = "{"abcdef12" * 8}"\n'
+        f'sku = "SKU{"abcd1234" * 4}"\n',
+        encoding="utf-8",
+    )
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["private_key", "passphrase", "auth_key", "pwd", "bearer_token", "signing_key",
+     "encryption_key", "ENCRYPTION_KEY", "signingKey"],
+)
+def test_sec001_finds_more_credential_names(tmp_path: Path, name: str) -> None:
+    (tmp_path / "settings.py").write_text(f'{name} = "{_PLAIN_VALUE}"\n', encoding="utf-8")
+
+    assert len([f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]) == 1
+
+
+@pytest.mark.parametrize("name", ["token", "key", "id", "private_key_path", "keyboard"])
+def test_sec001_ignores_bare_token_key_and_id(tmp_path: Path, name: str) -> None:
+    (tmp_path / "settings.py").write_text(f'{name} = "{_PLAIN_VALUE}"\n', encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
 def test_man002_checks_permissions_even_when_capabilities_is_present(tmp_path: Path) -> None:
     manifest = tmp_path / "agent-manifest.yaml"
     manifest.write_text(
