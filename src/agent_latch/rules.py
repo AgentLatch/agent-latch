@@ -47,13 +47,20 @@ _CREDENTIAL_WORDS = (
     r"|signing[_.-]?key|encryption[_.-]?key"
 )
 # Deliberately avoids returning matched secret text as evidence. The optional quote after the key
-# matches JSON and JavaScript object literals.
+# matches JSON and JavaScript object literals, and a quote with `]` a subscript
+# (app.config["SECRET_KEY"] = "...", $config['db_password'] = '...').
 _SECRET_ASSIGNMENT = re.compile(
     # The key is the whole identifier and ends in a credential word, so prefixed names such as
     # OPENAI_API_KEY, AWS_SECRET_ACCESS_KEY and DB_PASSWORD match. It must start at the beginning
     # of the identifier (a dot is allowed, as in self.api_key), so "mypassword" does not.
     rf"(?i)(?<![\w-])(?P<key>[\w-]*?(?:{_CREDENTIAL_WORDS}))"
-    r"\b['\"]?\s*[:=]\s*(?P<quote>['\"])(?P<value>[^'\"\s]{8,})(?P=quote)"
+    r"\b(?:['\"]\])?['\"]?\s*[:=]\s*(?P<quote>['\"])(?P<value>[^'\"\s]{8,})(?P=quote)"
+)
+# PHP constants: define('DB_PASSWORD', 'value'), as in wp-config.php. Only define(): other calls
+# with a name and a value (getenv defaults, labels, form fields) are too often not a secret.
+_DEFINE_ASSIGNMENT = re.compile(
+    rf"(?i)\bdefine\s*\(\s*['\"](?P<key>[\w.-]*?(?:{_CREDENTIAL_WORDS}))['\"]\s*,\s*"
+    r"(?P<quote>['\"])(?P<value>[^'\"\s]{8,})(?P=quote)"
 )
 # Unquoted values, accepted only in .env-style files (OPENAI_API_KEY=sk-...).
 _ENV_ASSIGNMENT = re.compile(
@@ -156,7 +163,7 @@ _TOKEN_SHAPES = (
     r"|glpat-[A-Za-z0-9_-]{20,}"  # GitLab personal access token
 )
 _TOKEN_VALUE = re.compile(
-    rf"(?:[:=]\s*['\"`]?|['\"`]|\bBearer[ \t]+)(?P<value>{_TOKEN_SHAPES})"
+    rf"(?:[:=]\s*['\"`]?|['\"`>]|\bBearer[ \t]+)(?P<value>{_TOKEN_SHAPES})"
 )
 _PROSE_SUFFIXES = frozenset({".md", ".markdown", ".rst", ".txt", ".adoc"})
 _FOLLOWED_BY_WORDS = re.compile(r"[ \t]+[A-Za-z]")
@@ -422,7 +429,10 @@ def _credential_match(
     taken: tuple[tuple[int, int], ...] | list[tuple[int, int]] = (),
 ) -> re.Match[str] | None:
     """The first SEC001 match on the line whose value is not a placeholder or a reference."""
-    patterns: list[tuple[re.Pattern[str], str]] = [(_SECRET_ASSIGNMENT, "quoted")]
+    patterns: list[tuple[re.Pattern[str], str]] = [
+        (_SECRET_ASSIGNMENT, "quoted"),
+        (_DEFINE_ASSIGNMENT, "quoted"),
+    ]
     if is_env_file:
         patterns.append((_ENV_ASSIGNMENT, "unquoted"))
     if is_config_file:

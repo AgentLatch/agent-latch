@@ -141,7 +141,7 @@ tests/test_alr05_eval.py       # ALR05 held-out detection targets (recall >= 80%
 tests/test_alr10.py            # ALR10: masking metadata, severity, policy, leak-proofing (SQLite, SARIF) and the inline labeled corpus
 tests/test_alr10_heldout.py    # ALR10 validation on runtime_fixtures/alr10_heldout.json: request and response rates, known misses
 tests/test_alr10_static_heldout.py  # ALR10 static validation (SEC001, ALR10-S01, ALR10-S02) on static_fixtures/alr10_static_heldout.json: recall, FP rate, known misses
-tests/test_alr10_static_fresh.py    # the same rules on static_fixtures/alr10_static_fresh.json, a blind set written without seeing the rules; recall target is a strict xfail until met
+tests/test_alr10_static_fresh.py    # the same rules on static_fixtures/alr10_static_fresh.json, a blind set written without seeing the rules: the blind result and the later, non-blind one, with every miss listed
 tests/test_alr17.py            # ALR17: static S01/S02 and runtime R01/R02, obfuscated addresses, encoded traversal, policy, leak-proof evidence
 tests/test_scan_coverage.py    # ScanCoverage: skipped, unparsed and environment accounting in every report format
 tests/test_report_schema.py    # verdict tiers, the low-confidence severity cap, and the JSON report schema (with a small built-in validator)

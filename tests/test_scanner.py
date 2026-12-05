@@ -1574,6 +1574,52 @@ def test_alr10_review_regressions(
     assert sorted(f.rule_id for f in findings) == sorted(expected)
 
 
+@pytest.mark.parametrize(
+    ("name", "text", "line"),
+    [
+        ("settings.py", f'settings["db_password"] = "{_PLAIN_VALUE}"\n', 1),
+        ("boot.py", f"os.environ['OPENAI_API_KEY'] = '{_PLAIN_VALUE}'\n", 1),
+        ("config.php", f"<?php\n$config['api_key'] = '{_PLAIN_VALUE}';\n", 2),
+        ("wp-config.php", f'<?php\ndefine( "SECURE_AUTH_KEY", "{_PLAIN_VALUE}" );\n', 2),
+        ("mail.php", f"define('SMTP_PASSWORD','{_PLAIN_VALUE}');\n", 1),
+        ("config.xml", f"<config>\n  <token>{_GITLAB}</token>\n</config>\n", 2),
+        ("Info.plist", f"<key>Stripe</key>\n<string>{_VENDOR_TOKENS['stripe live']}</string>\n", 2),
+    ],
+    ids=_hidden_id,
+)
+def test_sec001_finds_subscripts_php_constants_and_xml_text(
+    tmp_path: Path, name: str, text: str, line: int
+) -> None:
+    (tmp_path / name).write_text(text, encoding="utf-8")
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+    assert [(f.line, f.severity) for f in findings] == [(line, "high")]
+    assert _PLAIN_VALUE not in findings[0].message + findings[0].evidence
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("settings.py", 'settings["password"] = "settings.database.password"\n'),
+        ("settings.py", 'data["password"] = "${DB_PASSWORD}"\n'),
+        ("settings.py", f'if config["password"] == "{_PLAIN_VALUE}":\n    pass\n'),
+        ("forms.py", 'errors = t("password", "required_field")\n'),
+        ("wp-config.php", "define('DB_PASSWORD', getenv('DB_PASSWORD'));\n"),
+        ("wp-config.php", "define('AUTH_KEY', 'put your unique phrase here');\n"),
+        ("strings.xml", '<string name="password_hint">Enter your password</string>\n'),
+        ("NOTES.md", f"> {_GITLAB} is what a GitLab token looks like.\n"),
+    ],
+    ids=_hidden_id,
+)
+def test_sec001_subscript_define_and_xml_skip_names_and_references(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    (tmp_path / name).write_text(text, encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
 _LEAK_CASES = {
     "SEC001": ("config.yaml", "api_key: " + "zqzq" + "wvwv5656", "zqzqwvwv5656"),
     "SEC001 token": ("ci.yml", "token: " + _VENDOR_TOKENS["gitlab"], _VENDOR_TOKENS["gitlab"]),
