@@ -1226,6 +1226,71 @@ def test_sec001_ignores_placeholders_references_and_prose(tmp_path: Path, line: 
     assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
 
 
+_CONFIG_SUFFIXES = (".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".properties")
+# Low-entropy synthetic values, split so no credential-shaped line sits in this file.
+_PLAIN_VALUE = "abcd" + "abcd1234"
+
+
+@pytest.mark.parametrize("suffix", _CONFIG_SUFFIXES)
+@pytest.mark.parametrize("key", ["api_key", "password"])
+def test_sec001_finds_unquoted_values_in_config_files(
+    tmp_path: Path, suffix: str, key: str
+) -> None:
+    separator = ": " if suffix in {".yaml", ".yml"} else " = "
+    (tmp_path / f"settings{suffix}").write_text(
+        f"name{separator}billing\n{key}{separator}{_PLAIN_VALUE}\n", encoding="utf-8"
+    )
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+    assert [f.line for f in findings] == [2]
+    assert _PLAIN_VALUE not in findings[0].evidence + findings[0].message
+
+
+@pytest.mark.parametrize("name", ["agent.py", "README.md", "notes.txt"])
+def test_sec001_ignores_unquoted_values_outside_config_files(tmp_path: Path, name: str) -> None:
+    (tmp_path / name).write_text(f"api_key: {_PLAIN_VALUE}\npassword: {_PLAIN_VALUE}\n", "utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "api_key: null",
+        "api_key: ${API_KEY}",
+        "api_key: !ENV API_KEY",
+        "api_key: !vault |",
+        "password: string",
+        "password: required",
+        'api_key: "{{ vault }}"',
+        "password:\n  type: string\n  format: password",
+        "secret_key: # set in production",
+        "api_key: OPENAI_API_KEY",
+        "password: /run/secrets/db_password",
+        "password: &db_password",
+        "existingSecret: billing-db-credentials",
+        "api_key: vault:secret/data/app#api_key",
+    ],
+)
+def test_sec001_skips_config_references_and_type_words(tmp_path: Path, text: str) -> None:
+    (tmp_path / "values.yaml").write_text(text + "\n", encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+def test_sec001_config_values_allow_list_items_and_inline_comments(tmp_path: Path) -> None:
+    (tmp_path / "values.yaml").write_text(
+        f"providers:\n  - api_key: {_PLAIN_VALUE}\n"
+        f"db:\n  password: {_PLAIN_VALUE}  # rotate monthly\n",
+        encoding="utf-8",
+    )
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+    assert [f.line for f in findings] == [2, 4]
+
+
 def test_man002_checks_permissions_even_when_capabilities_is_present(tmp_path: Path) -> None:
     manifest = tmp_path / "agent-manifest.yaml"
     manifest.write_text(

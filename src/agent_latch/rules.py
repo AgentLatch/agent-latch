@@ -38,21 +38,48 @@ class DependencyAuditError(RuntimeError):
     """Raised when the optional dependency audit cannot complete reliably."""
 
 
+# Words a credential name ends in. Bare "token", "key" and "id" are left out on purpose: they name
+# too many harmless things, and real tokens are caught by their shape (_TOKEN_VALUE) instead.
+_CREDENTIAL_WORDS = (
+    r"api[_-]?key|secret(?:[_-]?(?:access[_-]?)?key)?|password|passwd|access[_-]?token"
+    r"|auth[_-]?token"
+)
 # Deliberately avoids returning matched secret text as evidence. The optional quote after the key
 # matches JSON and JavaScript object literals.
 _SECRET_ASSIGNMENT = re.compile(
     # The key is the whole identifier and ends in a credential word, so prefixed names such as
     # OPENAI_API_KEY, AWS_SECRET_ACCESS_KEY and DB_PASSWORD match. It must start at the beginning
     # of the identifier (a dot is allowed, as in self.api_key), so "mypassword" does not.
-    r"(?i)(?<![\w-])(?P<key>[\w-]*?(?:api[_-]?key|secret(?:[_-]?(?:access[_-]?)?key)?|password"
-    r"|passwd|access[_-]?token|auth[_-]?token))"
+    rf"(?i)(?<![\w-])(?P<key>[\w-]*?(?:{_CREDENTIAL_WORDS}))"
     r"\b['\"]?\s*[:=]\s*(?P<quote>['\"])(?P<value>[^'\"\s]{8,})(?P=quote)"
 )
 # Unquoted values, accepted only in .env-style files (OPENAI_API_KEY=sk-...).
 _ENV_ASSIGNMENT = re.compile(
-    r"(?i)^\s*(?:export\s+)?(?P<key>[\w-]*?(?:api[_-]?key|secret(?:[_-]?(?:access[_-]?)?key)?"
-    r"|password|passwd|access[_-]?token|auth[_-]?token))\s*=\s*(?P<value>[^'\"\s#]{8,})"
+    rf"(?i)^\s*(?:export\s+)?(?P<key>[\w-]*?(?:{_CREDENTIAL_WORDS}))\s*=\s*(?P<value>[^'\"\s#]{{8,}})"
 )
+# Unquoted values in config files: `api_key: value` (YAML, also as a `- ` list item), `password =
+# value` (INI, TOML, .cfg, .conf), `db.password=value` (.properties). The whole line must be the
+# assignment: one value token, then only an optional ` # comment`. Anchored at both ends and
+# bounded, so a hostile long line cannot make it backtrack.
+_CONFIG_SUFFIXES = frozenset({".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".properties"})
+_CONFIG_ASSIGNMENT = re.compile(
+    rf"(?i)^[ \t]*(?:-[ \t]+)?['\"]?(?P<key>[\w.-]*?(?:{_CREDENTIAL_WORDS}))['\"]?[ \t]*[:=][ \t]*"
+    r"(?P<value>[^\s'\"#]\S{7,511})(?:[ \t]+#.*)?[ \t]*$"
+)
+# Unquoted config values that name or point at a secret instead of holding one: YAML null,
+# booleans and type words, block-scalar, anchor, alias and tag markers (!secret, !ENV, !vault),
+# secret-store references, SOPS-encrypted values and file paths. Template references such as
+# ${VAR}, {{ var }}, %(var)s and $VAR are already placeholders.
+_CONFIG_WORDS = frozenset(
+    {"null", "~", "true", "false", "yes", "no", "on", "off", "none", "string", "str", "secret",
+     "required", "optional", "boolean", "integer", "password"}
+)
+_CONFIG_REFERENCE_PREFIXES = (
+    "!", "&", "*", "|", ">", "env:", "vault:", "ssm:", "file:", "arn:", "enc[", "/", "./", "../",
+    "~/",
+)
+# An upper-case NAME_LIKE_THIS value names an environment variable to read the secret from.
+_ENV_VAR_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
 # Well-known token shapes, reported whatever the variable is called (TOKEN = "ghp_...").
 # Only after "=" or ":" so prose and documentation that merely mention a token do not match.
 _TOKEN_VALUE = re.compile(
@@ -273,20 +300,50 @@ def is_placeholder_secret(value: str, key: str = "", relative_path: str = "") ->
     return in_i18n and value.isalpha()
 
 
+def is_config_reference(value: str, key: str = "") -> bool:
+    """True when an unquoted config value names or points at a secret rather than holding one."""
+    lowered = value.lower()
+    return (
+        lowered in _CONFIG_WORDS
+        or lowered.startswith(_CONFIG_REFERENCE_PREFIXES)
+        or bool(_ENV_VAR_NAME.fullmatch(value))
+        # Helm's existingSecret, existingPassword: the name of a Kubernetes Secret to read.
+        or key.lower().startswith("existing")
+    )
+
+
+def _credential_match(
+    line: str, relative_path: str, is_env_file: bool, is_config_file: bool
+) -> re.Match[str] | None:
+    """The first SEC001 pattern on the line whose value is not a placeholder or reference."""
+    patterns: list[tuple[re.Pattern[str], bool]] = [(_SECRET_ASSIGNMENT, False)]
+    if is_env_file:
+        patterns.append((_ENV_ASSIGNMENT, True))
+    if is_config_file:
+        patterns.append((_CONFIG_ASSIGNMENT, True))
+    patterns.append((_TOKEN_VALUE, False))
+    for pattern, unquoted in patterns:
+        match = pattern.search(line)
+        if match is None:
+            continue
+        key = match.groupdict().get("key") or ""
+        if is_placeholder_secret(match["value"], key, relative_path):
+            continue
+        if unquoted and is_config_reference(match["value"], key):
+            continue
+        return match
+    return None
+
+
 def scan_secrets(path: Path, root: Path, source: str) -> list[Finding]:
     findings: list[Finding] = []
     relative_path = _relative(path, root)
     in_tests = is_test_path(relative_path)
     is_env_file = path.name.lower().startswith(".env") or path.suffix.lower() == ".env"
+    is_config_file = path.suffix.lower() in _CONFIG_SUFFIXES
     for line_number, line in enumerate(source.splitlines(), start=1):
-        match = _SECRET_ASSIGNMENT.search(line)
-        if match is None and is_env_file:
-            match = _ENV_ASSIGNMENT.search(line)
+        match = _credential_match(line, relative_path, is_env_file, is_config_file)
         if match is None:
-            match = _TOKEN_VALUE.search(line)
-        if not match or is_placeholder_secret(
-            match["value"], match.groupdict().get("key") or "", relative_path
-        ):
             continue
         message = "A credential-like variable appears to contain a literal value. Use a secret manager or environment variable."
         if in_tests:
