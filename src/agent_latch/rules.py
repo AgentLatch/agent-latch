@@ -92,13 +92,26 @@ _CONFIG_MARKER_PREFIXES = ("!", "&", "*", "|", ">")
 # {{ var }}, %(var)s and $VAR are already placeholders.
 _REFERENCE_PREFIXES = (
     "env:", "vault:", "ssm:", "file:", "arn:", "enc[", "classpath:", "secretsmanager:", "awskms:",
-    "gcpkms:", "azurekeyvault:", "alias/", "projects/", "/", "./", "../", "~/",
+    "gcpkms:", "azurekeyvault:", "alias/", "projects/",
+)
+# A file path. It needs an explicit start (/, ./, ../, ~/) or, without one, two or more
+# lower-case segments (secret/data/app). Passwords are often mixed case, and a long segment
+# mixing upper case, lower case and digits looks like key material, never like a folder name.
+_PATH_PREFIXES = ("/", "./", "../", "~/")
+_PATH_SEGMENT = re.compile(r"[\w.@-]{1,64}")
+_RANDOM_SEGMENT = re.compile(r"(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{16,}")
+# A dotted name is a reference only in a known place (settings.db.password) or when its last part
+# names a credential (config.API_KEY); Summer.Breeze.Rain is a password.
+_DOTTED_ROOTS = frozenset(
+    {"settings", "config", "conf", "cfg", "secrets", "env", "os", "process", "app", "vars",
+     "values", "params", "self", "ctx", "context"}
 )
 _KEY_FILE_SUFFIXES = (
     ".pem", ".key", ".p12", ".pfx", ".jks", ".der", ".crt", ".ppk", ".gpg", ".asc", ".json",
 )
 _HEADER_NAME = re.compile(r"(?i)(?:proxy-)?authorization|x-[a-z0-9]+(?:-[a-z0-9]+)*")
 _DOTTED_REFERENCE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
+_CREDENTIAL_NAME = re.compile(rf"(?i)(?:{_CREDENTIAL_WORDS})$")
 _NAMING_WORDS = frozenset(
     {"name", "secret", "secrets", "key", "keys", "credentials", "creds", "ref", "token", "password"}
 )
@@ -114,24 +127,27 @@ _PRIVATE_KEY_BEGIN = re.compile(
     r"-----BEGIN (?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED) )?PRIVATE KEY(?: BLOCK)?-----"
 )
 # The body on the same line, after an escaped newline (a service-account JSON string) or after
-# spaces (a key flattened onto one line, as in an environment variable).
+# spaces (a key flattened onto one line, as in an environment variable). Each run of spaces is
+# matched by one repetition only, so a marker followed by a long run of spaces cannot backtrack.
 _INLINE_KEY_BODY = re.compile(
-    r"(?:[ \t]*(?:\\r)?\\n|[ \t]+)[ \t]*(?P<body>[A-Za-z0-9+/]{20,})"
+    r"(?:[ \t]*(?:\\r)?\\n[ \t]*|[ \t]+)(?P<body>[A-Za-z0-9+/]{20,})"
 )
 # A body line: base64 only, optionally inside a string literal (`"MIIE...\n"`, `'MIIE...',`), and
 # optionally continuing a concatenation (`+ 'MIIE...'`).
 _KEY_BODY_LINE = re.compile(
-    r"[ \t]*\+?[ \t]*[bru]?['\"`]?(?P<body>[A-Za-z0-9+/]{20,65536}={0,2})(?:\\n)?['\"`]?"
-    r"[ \t]*[,;+\\]?[ \t]*"
+    r"[ \t]*(?:\+[ \t]*)?[bru]?['\"`]?(?P<body>[A-Za-z0-9+/]{20,65536}={0,2})(?:\\n)?['\"`]?"
+    r"[ \t]*(?:[,;+\\][ \t]*)?"
 )
+# Where the block ends on its own line, so a second secret after it is still checked.
+_PRIVATE_KEY_END = re.compile(r"-----END (?:[A-Z]+ )?PRIVATE KEY(?: BLOCK)?-----")
 # PEM and armor headers that can sit between the marker and the body (Proc-Type:, Version:).
 _KEY_HEADER_LINE = re.compile(r"[ \t]*[A-Za-z][\w-]{0,40}:[ \t].*")
 # ALR10-S02: user:password@ in a URL, including VCS URLs in requirements files (git+https://).
 # Bounded, so a long line cannot make it backtrack.
 _URL_CREDENTIALS = re.compile(
     r"(?i)(?<![\w.+-])(?:(?:git|hg|svn|bzr)\+)?(?:https?|s?ftp|postgres(?:ql)?|mysql|mongodb"
-    r"|rediss?|amqps?)(?:\+[a-z0-9]{1,20})?://(?P<user>[^\s:/@'\"<>`]{0,128}):"
-    r"(?P<password>[^\s/@'\"<>`]{0,256})@(?P<host>[^\s/:@'\"<>`?#]{1,253})"
+    r"|rediss?|amqps?)(?:\+[a-z0-9]{1,20})?://(?P<user>[^\s:/?#@'\"<>`]{0,128}):"
+    r"(?P<password>[^\s/?#@'\"<>`]{0,256})@(?P<host>[^\s/:@'\"<>`?#]{1,253})"
 )
 # Passwords that only show where a password goes, as in documentation (user:pass@host,
 # user:token@github.com, postgres:mysecretpassword@localhost). Compared after undoing common
@@ -371,9 +387,13 @@ def _normalize_key(text: str) -> str:
 
 def _named_after_key(value: str, key: str) -> bool:
     """The value repeats its key or a word of it (`"password": "Password"`,
-    POSTGRES_PASSWORD: postgres), so it is a label or a service default rather than a secret."""
-    letters = _normalize_key(value)
-    return bool(key) and len(letters) >= 4 and letters in _normalize_key(key)
+    POSTGRES_PASSWORD: postgres), so it is a label or a service default rather than a secret.
+    Only letters, with `_`, `-` or `.` between or around them, count (`__anonymous__`); a value
+    with digits or other symbols, such as Password2026!, is a password."""
+    letters = re.sub(r"[_.-]", "", value)
+    return bool(key) and letters.isalpha() and len(letters) >= 4 and (
+        letters.lower() in _normalize_key(key)
+    )
 
 
 def is_placeholder_secret(value: str, key: str = "", relative_path: str = "") -> bool:
@@ -391,6 +411,27 @@ def is_placeholder_secret(value: str, key: str = "", relative_path: str = "") ->
     return in_i18n and value.isalpha()
 
 
+def _looks_like_path(value: str) -> bool:
+    explicit = value.startswith(_PATH_PREFIXES)
+    segments = [part for part in value.split("/") if part not in ("", ".", "..", "~")]
+    if not segments or not all(_PATH_SEGMENT.fullmatch(part) for part in segments):
+        return False
+    if any(_RANDOM_SEGMENT.fullmatch(part) for part in segments):
+        return False
+    if explicit:
+        return len(segments) >= 2 or not value.startswith("/")
+    return len(segments) >= 2 and value == value.lower()
+
+
+def _is_dotted_reference(value: str) -> bool:
+    if not _DOTTED_REFERENCE.fullmatch(value):
+        return False
+    parts = value.split(".")
+    return parts[0].lower() in _DOTTED_ROOTS or bool(
+        _CREDENTIAL_NAME.search(parts[-1]) or parts[-1].lower() in _NAMING_WORDS
+    )
+
+
 def is_reference_value(value: str) -> bool:
     """True when a value, quoted or not, names or points at a secret rather than holding one."""
     lowered = value.lower()
@@ -398,9 +439,9 @@ def is_reference_value(value: str) -> bool:
     return (
         lowered.startswith(_REFERENCE_PREFIXES)
         or lowered.endswith(_KEY_FILE_SUFFIXES)
-        or ("/" in value and not any(char.isdigit() for char in value))
+        or _looks_like_path(value)
         or bool(_HEADER_NAME.fullmatch(value))
-        or bool(_DOTTED_REFERENCE.fullmatch(value))
+        or _is_dotted_reference(value)
         # A Kubernetes-style object name: billing-db-credentials, oauth2-client-secret-name.
         or (len(words) >= 3 and value.islower() and words[-1] in _NAMING_WORDS)
         or lowered in _HASH_SCHEMES
@@ -515,7 +556,8 @@ def scan_secrets(path: Path, root: Path, source: str) -> list[Finding]:
         taken: list[tuple[int, int]] = []
         key_block = _PRIVATE_KEY_BEGIN.search(line)
         if key_block is not None and _has_private_key_body(lines, index, key_block.end()):
-            taken.append((key_block.start(), len(line)))
+            block_end = _PRIVATE_KEY_END.search(line, key_block.end())
+            taken.append((key_block.start(), block_end.end() if block_end else len(line)))
             findings.append(
                 Finding(
                     rule_id="ALR10-S01",

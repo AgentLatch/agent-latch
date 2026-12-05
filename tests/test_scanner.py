@@ -1561,6 +1561,33 @@ _REVIEW_CASES = [
 ]
 
 
+# Cases from the code review on the pull request.
+_MIXED = "Abcd" + "1234" + "Abcd" + "1234"
+_INLINE_KEY = f"{_DASHES}BEGIN PRIVATE KEY{_DASHES}\\n{_KEY_BODY}\\n{_DASHES}END PRIVATE KEY{_DASHES}\\n"
+_REVIEW_CASES += [
+    # A password is not a label because its letters spell the key's name.
+    ("app.py", 'password = "Pass' + 'word' + '1111!"\n', ["AGENTLATCH-SEC001"]),
+    ("app.py", 'ANONYMOUS_AUTH_KEY = "__anonymous__"\n', []),
+    # Punctuation alone does not make a value a reference.
+    ("app.py", 'password = "Summer.Breeze.Rain"\n', ["AGENTLATCH-SEC001"]),
+    ("app.py", 'password = "Blue/Green/Sky"\n', ["AGENTLATCH-SEC001"]),
+    ("app.py", f'AWS_SECRET_ACCESS_KEY = "/{_MIXED}{_MIXED}"\n', ["AGENTLATCH-SEC001"]),
+    # Real references still are.
+    ("app.py", 'PRIVATE_KEY = "/run/secrets/app_key"\n', []),
+    ("app.py", 'password = "secret/data/billing"\n', []),
+    ("app.py", 'password = "config.DB_PASSWORD"\n', []),
+    # A second secret after a key block on the same line is still reported.
+    (
+        "sa.json",
+        f'{{"private_key": "{_INLINE_KEY}", "api_key": "{_PLAIN_VALUE}"}}\n',
+        ["AGENTLATCH-SEC001", "ALR10-S01"],
+    ),
+    # An @ in a query string is not a password.
+    ("app.py", 'U = "https://service.internal:8443?contact=ops@help.internal"\n', []),
+    ("app.py", 'U = "https://service.internal:8443/#frag:x@y.internal"\n', []),
+]
+
+
 @pytest.mark.parametrize(("name", "text", "expected"), _REVIEW_CASES, ids=_hidden_id)
 def test_alr10_review_regressions(
     tmp_path: Path, name: str, text: str, expected: list[str]
@@ -1701,6 +1728,20 @@ def test_secret_rules_stay_fast_on_a_hostile_one_megabyte_file(tmp_path: Path) -
     scan_project(tmp_path)
 
     assert time.perf_counter() - started < 5
+
+
+def test_private_key_marker_followed_by_whitespace_stays_fast(tmp_path: Path) -> None:
+    import time
+
+    marker = f"{_DASHES}BEGIN PRIVATE KEY{_DASHES}"
+    text = marker + " " * 300_000 + "!\n" + (" " * 100_000 + "!\n") * 6
+    (tmp_path / "padded.pem").write_text(text, encoding="utf-8")
+
+    started = time.perf_counter()
+    findings = scan_project(tmp_path)
+
+    assert time.perf_counter() - started < 2
+    assert not [f for f in findings if f.rule_id == "ALR10-S01"]
 
 
 def test_man002_checks_permissions_even_when_capabilities_is_present(tmp_path: Path) -> None:
