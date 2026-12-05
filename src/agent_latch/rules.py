@@ -95,10 +95,11 @@ _REFERENCE_PREFIXES = (
     "gcpkms:", "azurekeyvault:", "alias/", "projects/",
 )
 # A file path. It needs an explicit start (/, ./, ../, ~/) or, without one, two or more
-# lower-case segments (secret/data/app). Passwords are often mixed case, and a long segment
+# segments ending in a file name with an extension (config/db.txt). Passwords are often mixed case, and a long segment
 # mixing upper case, lower case and digits looks like key material, never like a folder name.
 _PATH_PREFIXES = ("/", "./", "../", "~/")
 _PATH_SEGMENT = re.compile(r"[\w.@-]{1,64}")
+_FILE_NAME = re.compile(r"[\w@-][\w.@-]*\.[A-Za-z0-9]{1,8}")
 _RANDOM_SEGMENT = re.compile(r"(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{16,}")
 # A dotted name is a reference only in a known place (settings.db.password) or when its last part
 # names a credential (config.API_KEY); Summer.Breeze.Rain is a password.
@@ -420,7 +421,9 @@ def _looks_like_path(value: str) -> bool:
         return False
     if explicit:
         return len(segments) >= 2 or not value.startswith("/")
-    return len(segments) >= 2 and value == value.lower()
+    # No explicit start: only a relative path to a file (config/db.txt) is a reference. Lower-case
+    # words joined by slashes (blue/green/sky) can be a password.
+    return len(segments) >= 2 and bool(_FILE_NAME.fullmatch(segments[-1]))
 
 
 def _is_dotted_reference(value: str) -> bool:

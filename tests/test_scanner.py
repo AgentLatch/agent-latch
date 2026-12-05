@@ -1574,7 +1574,8 @@ _REVIEW_CASES += [
     ("app.py", f'AWS_SECRET_ACCESS_KEY = "/{_MIXED}{_MIXED}"\n', ["AGENTLATCH-SEC001"]),
     # Real references still are.
     ("app.py", 'PRIVATE_KEY = "/run/secrets/app_key"\n', []),
-    ("app.py", 'password = "secret/data/billing"\n', []),
+    ("app.py", 'password = "blue/green/sky"\n', ["AGENTLATCH-SEC001"]),
+    ("app.py", 'password_file = "config/creds/db.txt"\n', []),
     ("app.py", 'password = "config.DB_PASSWORD"\n', []),
     # A second secret after a key block on the same line is still reported.
     (
