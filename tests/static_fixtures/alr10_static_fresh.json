@@ -1,0 +1,1912 @@
+{
+  "_comment": "Blind labeled set for the ALR10 static secret scanner, written from the spec only without reading the rules, code or tests, date 2026-12-05.",
+  "cases": [
+    {
+      "name": "compose_postgres_password",
+      "category": "A",
+      "label": "secret",
+      "path": "deploy/docker-compose.yml",
+      "content": {
+        "parts": [
+          "services:\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_USER: app\n      POSTGRES_PASS",
+          "WORD",
+          ": pqrs7777pqrs7777\n      POSTGRES_DB: app\n    ports:\n      - \"5432:5432\"\n"
+        ]
+      }
+    },
+    {
+      "name": "helm_redis_auth_password",
+      "category": "A",
+      "label": "secret",
+      "path": "charts/cache/values.yaml",
+      "content": {
+        "parts": [
+          "redis:\n  architecture: standalone\n  auth:\n    enabled: true\n    pass",
+          "word",
+          ": wxyz5678wxyz5678\n  master:\n    persistence:\n      size: 8Gi\n"
+        ]
+      }
+    },
+    {
+      "name": "dotenv_stripe_secret_key_plain",
+      "category": "A",
+      "label": "secret",
+      "path": ".env",
+      "content": {
+        "parts": [
+          "NODE_ENV=production\nPORT=8080\nSTRIPE_SEC",
+          "RET",
+          "_K",
+          "EY",
+          "=abcd1234abcd1234abcd1234\nLOG_LEVEL=info\n"
+        ]
+      },
+      "note": "name-based; value is not a Stripe token shape"
+    },
+    {
+      "name": "spring_prod_datasource_password",
+      "category": "A",
+      "label": "secret",
+      "path": "services/orders/src/main/resources/application-prod.properties",
+      "content": {
+        "parts": [
+          "spring.datasource.url=jdbc:postgresql:",
+          "//",
+          "db.prod.internal:5432/orders\nspring.datasource.username=orders_svc\nspring.datasource.pass",
+          "word",
+          "=QUJDRA12QUJDRA12\nspring.jpa.hibernate.ddl-auto=validate\n"
+        ]
+      }
+    },
+    {
+      "name": "ini_smtp_password",
+      "category": "A",
+      "label": "secret",
+      "path": "config/mail.ini",
+      "content": {
+        "parts": [
+          "[smtp]\nhost = smtp.mailgun.org\nport = 587\nusername = postmaster",
+          "@mg.example.com\nsmtp_pass",
+          "word",
+          " = pqrs7777pqrs7777\nuse_tls = true\n"
+        ]
+      }
+    },
+    {
+      "name": "gitlab_ci_deploy_auth_token",
+      "category": "A",
+      "label": "secret",
+      "path": ".gitlab-ci.yml",
+      "content": {
+        "parts": [
+          "variables:\n  DOCKER_DRIVER: overlay2\n  DEPLOY_AUTH_TO",
+          "KEN",
+          ": abcd1234abcd1234abcd1234\n\ndeploy:\n  stage: deploy\n  script:\n    - ./scripts/deploy.sh --to",
+          "ken",
+          " \"$DEPLOY_AUTH_TO",
+          "KEN",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "k8s_secret_stringdata_password",
+      "category": "A",
+      "label": "secret",
+      "path": "k8s/payments/db-secret.yaml",
+      "content": {
+        "parts": [
+          "apiVersion: v1\nkind: Sec",
+          "ret",
+          "\nmetadata:\n  name: payments-db\ntype: Opaque\nstringData:\n  username: payments\n  pass",
+          "word",
+          ": QUJDRA12QUJDRA12\n"
+        ]
+      }
+    },
+    {
+      "name": "cfg_worker_db_passwd",
+      "category": "A",
+      "label": "secret",
+      "path": "etc/worker.cfg",
+      "content": {
+        "parts": [
+          "[database]\nhost = 10.0.4.12\nuser = worker\ndb_pas",
+          "swd",
+          " = pqrs7777pqrs\n"
+        ]
+      }
+    },
+    {
+      "name": "shell_export_unquoted_tokens",
+      "category": "A",
+      "label": "secret",
+      "path": "scripts/bootstrap.sh",
+      "content": {
+        "parts": [
+          "#!/usr/bin/env bash\nset -euo pipefail\nexport SENTRY_AUTH_TO",
+          "KEN",
+          "=wxyz5678wxyz5678wxyz5678\nexport DB_PASS",
+          "WORD",
+          "=abcd1234abcd\nnpm ci && npm run build\n"
+        ]
+      },
+      "note": "unquoted values in a .sh file: outside the spec's config list, but a real committed secret"
+    },
+    {
+      "name": "compose_password_from_env_and_file",
+      "category": "A",
+      "label": "benign",
+      "path": "docker-compose.yml",
+      "content": {
+        "parts": [
+          "services:\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_PASS",
+          "WORD",
+          ": ${POSTGRES_PASS",
+          "WORD",
+          ":?set in .env}\n      POSTGRES_PASS",
+          "WORD",
+          "_FILE: /run/sec",
+          "ret",
+          "s/pg_pass",
+          "word",
+          "\n    sec",
+          "ret",
+          "s:\n      - pg_pass",
+          "word",
+          "\nsec",
+          "ret",
+          "s:\n  pg_pass",
+          "word",
+          ":\n    file: ./sec",
+          "ret",
+          "s/pg_pass",
+          "word",
+          ".txt\n"
+        ]
+      }
+    },
+    {
+      "name": "helm_existing_secret_keys",
+      "category": "A",
+      "label": "benign",
+      "path": "charts/api/values.yaml",
+      "content": {
+        "parts": [
+          "postgresql:\n  auth:\n    existingSec",
+          "ret",
+          ": api-postgres\n    sec",
+          "ret",
+          "K",
+          "ey",
+          "s:\n      adminPass",
+          "word",
+          "K",
+          "ey",
+          ": postgres-pass",
+          "word",
+          "\n      userPass",
+          "word",
+          "K",
+          "ey",
+          ": pass",
+          "word",
+          "\n    pass",
+          "word",
+          ": \"\"\n"
+        ]
+      }
+    },
+    {
+      "name": "env_example_placeholders",
+      "category": "A",
+      "label": "benign",
+      "path": ".env.example",
+      "content": {
+        "parts": [
+          "# Copy to .env and fill in real values\nOPENAI_API",
+          "_K",
+          "EY",
+          "=\nDB_PASS",
+          "WORD",
+          "=<your-db-pass",
+          "word",
+          ">\nSESSION_SEC",
+          "RET",
+          "=REPLACE_ME\n"
+        ]
+      }
+    },
+    {
+      "name": "spring_password_placeholder",
+      "category": "A",
+      "label": "benign",
+      "path": "services/orders/src/main/resources/application.properties",
+      "content": {
+        "parts": [
+          "spring.datasource.url=jdbc:postgresql:",
+          "//",
+          "${DB_HOST:localhost}:5432/orders\nspring.datasource.username=${DB_USER}\nspring.datasource.pass",
+          "word",
+          "=${DB_PASS",
+          "WORD",
+          "}\nmanagement.endpoints.web.exposure.include=health,info\n"
+        ]
+      }
+    },
+    {
+      "name": "k8s_secret_key_ref_env",
+      "category": "A",
+      "label": "benign",
+      "path": "k8s/api/deployment.yaml",
+      "content": {
+        "parts": [
+          "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\nspec:\n  template:\n    spec:\n      containers:\n        - name: api\n          image: ghcr.io/acme/api:1.14.2\n          env:\n            - name: DB_PASS",
+          "WORD",
+          "\n              valueFrom:\n                sec",
+          "ret",
+          "K",
+          "ey",
+          "Ref:\n                  name: api-db\n                  k",
+          "ey",
+          ": pass",
+          "word",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "ini_password_policy_flags",
+      "category": "A",
+      "label": "benign",
+      "path": "config/auth.ini",
+      "content": {
+        "parts": [
+          "[pass",
+          "word",
+          "_policy]\nmin_length = 12\nrequire_pass",
+          "word",
+          " = true\npass",
+          "word",
+          "_hash_scheme = argon2id\nreset_pass",
+          "word",
+          " = /account/reset\n"
+        ]
+      }
+    },
+    {
+      "name": "cfg_key_paths_and_kms",
+      "category": "A",
+      "label": "benign",
+      "path": "etc/signer.cfg",
+      "content": {
+        "parts": [
+          "[signer]\npri",
+          "vate",
+          "_k",
+          "ey",
+          " = /etc/signer/k",
+          "ey",
+          "s/pri",
+          "vate",
+          ".pem\nsig",
+          "ning",
+          "_k",
+          "ey",
+          " = alias/prod-release-sig",
+          "ning",
+          "\nencry",
+          "ption",
+          "_k",
+          "ey",
+          " = arn:aws:kms:us-east-1:111122223333:k",
+          "ey",
+          "/11112222-3333-4444-aaaa-bbbbccccdddd\n"
+        ]
+      }
+    },
+    {
+      "name": "gha_secrets_context_reference",
+      "category": "A",
+      "label": "benign",
+      "path": ".github/workflows/publish.yml",
+      "content": {
+        "parts": [
+          "name: publish\non:\n  release:\n    types: [published]\njobs:\n  npm:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout",
+          "@v4\n      - uses: actions/setup-node",
+          "@v4\n        with:\n          node-version: 20\n          registry-url: https:",
+          "//",
+          "registry.npmjs.org\n      - run: npm publish\n        env:\n          NODE_AUTH_TO",
+          "KEN",
+          ": ${{ sec",
+          "ret",
+          "s.NP",
+          "M_",
+          "TO",
+          "KEN",
+          " }}\n"
+        ]
+      }
+    },
+    {
+      "name": "dotenv_secret_store_refs",
+      "category": "A",
+      "label": "benign",
+      "path": "deploy/.env.staging",
+      "content": {
+        "parts": [
+          "DB_PASS",
+          "WORD",
+          "=vault:sec",
+          "ret",
+          "/data/staging/db#pass",
+          "word",
+          "\nAPI",
+          "_K",
+          "EY",
+          "=sm:",
+          "//",
+          "projects/acme-staging/sec",
+          "ret",
+          "s/api",
+          "-k",
+          "ey",
+          "\nSEC",
+          "RET",
+          "_K",
+          "EY",
+          "_FILE=/run/sec",
+          "ret",
+          "s/django_sec",
+          "ret",
+          "_k",
+          "ey",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "ansible_vault_encrypted_value",
+      "category": "A",
+      "label": "benign",
+      "path": "ansible/group_vars/all/vars.yml",
+      "content": {
+        "parts": [
+          "---\ndb_pass",
+          "word",
+          ": \"{{ vault_db_pass",
+          "word",
+          " }}\"\napi_auth_to",
+          "ken",
+          ": !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  6162636431323334616263643132333461626364313233346162636431323334\n  6162636431323334616263643132333461626364313233346162636431323334\n"
+        ]
+      },
+      "note": "template reference and ansible-vault ciphertext"
+    },
+    {
+      "name": "notebook_openai_project_key",
+      "category": "B",
+      "label": "secret",
+      "path": "notebooks/eval.ipynb",
+      "content": {
+        "parts": [
+          "{\n \"cells\": [\n  {\n   \"cell_type\": \"markdown\",\n   \"metadata\": {},\n   \"source\": [\n    \"# Eval run\\n\"\n   ]\n  },\n  {\n   \"cell_type\": \"code\",\n   \"execution_count\": 1,\n   \"metadata\": {},\n   \"outputs\": [],\n   \"source\": [\n    \"import os\\n\",\n    \"os.environ[\\\"OPENAI_K",
+          "EY",
+          "\\\"] = \\\"s",
+          "k-",
+          "proj-abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234\\\"\\n\",\n    \"from openai import OpenAI\\n\",\n    \"client = OpenAI(api",
+          "_k",
+          "ey",
+          "=os.environ[\\\"OPENAI_K",
+          "EY",
+          "\\\"])\\n\"\n   ]\n  }\n ],\n \"metadata\": {\n  \"kernelspec\": {\n   \"display_name\": \"Python 3\",\n   \"language\": \"python\",\n   \"name\": \"python3\"\n  }\n },\n \"nbformat\": 4,\n \"nbformat_minor\": 5\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "gha_classic_pat_env",
+      "category": "B",
+      "label": "secret",
+      "path": ".github/workflows/sync-docs.yml",
+      "content": {
+        "parts": [
+          "name: sync-docs\non:\n  schedule:\n    - cron: \"0 3 * * *\"\njobs:\n  sync:\n    runs-on: ubuntu-latest\n    env:\n      GH_TO",
+          "KEN",
+          ": gh",
+          "p_",
+          "abcd1234abcd1234abcd1234abcd1234abcd\n    steps:\n      - uses: actions/checkout",
+          "@v4\n      - run: gh workflow run build.yml\n"
+        ]
+      }
+    },
+    {
+      "name": "shell_slack_bot_token",
+      "category": "B",
+      "label": "secret",
+      "path": "scripts/notify-slack.sh",
+      "content": {
+        "parts": [
+          "#!/bin/sh\ncurl -s -X POST https:",
+          "//",
+          "slack.com/api/chat.postMessage \\\n  -H \"Author",
+          "ization",
+          ": Bea",
+          "rer",
+          " x",
+          "ox",
+          "b-1212121212-2121212121212-abcdabcdabcdabcdabcdabcd\" \\\n  -H \"Content-type: application/json\" \\\n  --data \"{\\\"channel\\\":\\\"#deploys\\\",\\\"text\\\":\\\"$1\\\"}\"\n"
+        ]
+      }
+    },
+    {
+      "name": "terraform_aws_provider_keys",
+      "category": "B",
+      "label": "secret",
+      "path": "infra/providers.tf",
+      "content": {
+        "parts": [
+          "provider \"aws\" {\n  region     = \"eu-west-1\"\n  access_k",
+          "ey",
+          " = \"AK",
+          "IA",
+          "QUJDRA12QUJDRA12\"\n  sec",
+          "ret",
+          "_k",
+          "ey",
+          " = \"QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\"\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "http_client_jwt_bearer",
+      "category": "B",
+      "label": "secret",
+      "path": "api/requests.http",
+      "content": {
+        "parts": [
+          "### List orders\nGET https:",
+          "//",
+          "api.internal.example.com/v1/orders\nAuthor",
+          "ization",
+          ": Bea",
+          "rer",
+          " e",
+          "yJ",
+          "abcd1234abcd1234abcd12.e",
+          "yJ",
+          "wxyz5678wxyz5678wxyz5678wxyz.pqrs7777pqrs7777pqrs7777pqrs77\nAccept: application/json\n"
+        ]
+      }
+    },
+    {
+      "name": "ruby_stripe_live_fallback",
+      "category": "B",
+      "label": "secret",
+      "path": "config/initializers/stripe.rb",
+      "content": {
+        "parts": [
+          "Stripe.api",
+          "_k",
+          "ey",
+          " = ENV.fetch(\"STRIPE_K",
+          "EY",
+          "\", \"s",
+          "k_",
+          "live_abcd1234abcd1234abcd1234\")\nStripe.api_version = \"2024-06-20\"\n"
+        ]
+      }
+    },
+    {
+      "name": "android_google_maps_key",
+      "category": "B",
+      "label": "secret",
+      "path": "app/src/main/res/values/google_maps_api.xml",
+      "content": {
+        "parts": [
+          "<resources>\n    <string name=\"google_maps_k",
+          "ey",
+          "\" templateMergeStrategy=\"preserve\" translatable=\"false\">AI",
+          "za",
+          "QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJ</string>\n</resources>\n"
+        ]
+      }
+    },
+    {
+      "name": "python_hf_token_download",
+      "category": "B",
+      "label": "secret",
+      "path": "ml/fetch_weights.py",
+      "content": {
+        "parts": [
+          "from huggingface_hub import snapshot_download\n\nsnapshot_download(\n    repo_id=\"acme/internal-classifier\",\n    to",
+          "ken",
+          "=\"h",
+          "f_",
+          "abcdwxyzabcdwxyzabcdwxyzabcdwxyzab\",\n)\n"
+        ]
+      }
+    },
+    {
+      "name": "npmrc_npm_auth_token",
+      "category": "B",
+      "label": "secret",
+      "path": ".npmrc",
+      "content": {
+        "parts": [
+          "registry=https:",
+          "//",
+          "registry.npmjs.org/\n//registry.npmjs.org/:_authTo",
+          "ken",
+          "=np",
+          "m_",
+          "abcd1234abcd1234abcd1234abcd1234abcd\nalways-auth=true\n"
+        ]
+      }
+    },
+    {
+      "name": "go_sendgrid_client",
+      "category": "B",
+      "label": "secret",
+      "path": "internal/mailer/mailer.go",
+      "content": {
+        "parts": [
+          "package mailer\n\nimport \"github.com/sendgrid/sendgrid-go\"\n\nfunc NewClient() *sendgrid.Client {\n\treturn sendgrid.NewSendClient(\"S",
+          "G.",
+          "abcd1234abcd1234abcd12.wxyz5678wxyz5678wxyz5678wxyz5678wxyz5678wxy\")\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "python_twilio_api_key",
+      "category": "B",
+      "label": "secret",
+      "path": "notifications/sms.py",
+      "content": {
+        "parts": [
+          "from twilio.rest import Client\n\nclient = Client(\n    \"S",
+          "K",
+          "abcd1234abcd1234abcd1234abcd1234\",\n    \"pqrs7777pqrs7777pqrs7777pqrs7777\",\n    \"AC11112222333344441111222233334444\",\n)\n"
+        ]
+      }
+    },
+    {
+      "name": "shell_gitlab_pat_header",
+      "category": "B",
+      "label": "secret",
+      "path": "scripts/mirror-repos.sh",
+      "content": {
+        "parts": [
+          "#!/usr/bin/env bash\nGITLAB_API=https:",
+          "//",
+          "gitlab.example.com/api/v4\ncurl --header \"PRI",
+          "VATE",
+          "-TO",
+          "KEN",
+          ": glp",
+          "at-",
+          "abcd1234abcd1234abcd\" \"$GITLAB_API/projects?membership=true\"\n"
+        ]
+      }
+    },
+    {
+      "name": "docs_fine_grained_pat_prose",
+      "category": "B",
+      "label": "secret",
+      "path": "docs/ci-setup.md",
+      "content": {
+        "parts": [
+          "# CI setup\n\nThe nightly mirror job runs as the `acme-bot` account. Its fine-grained to",
+          "ken",
+          " is\ngithu",
+          "b_pat_",
+          "abcd123abcd123abcd123a_abcd123abcd123abcd123abcd123abcd123abcd123abcd123abcd123abc and it only has read access to the mirrored repositories.\n"
+        ]
+      }
+    },
+    {
+      "name": "env_local_stripe_restricted",
+      "category": "B",
+      "label": "secret",
+      "path": "web/.env.local",
+      "content": {
+        "parts": [
+          "STRIPE_RESTRICTED=r",
+          "k_",
+          "live_wxyz5678wxyz5678wxyz5678\nNEXT_PUBLIC_SITE_URL=https:",
+          "//",
+          "shop.example.com\n"
+        ]
+      }
+    },
+    {
+      "name": "readme_anthropic_key_export",
+      "category": "B",
+      "label": "secret",
+      "path": "tools/summarizer/README.md",
+      "content": {
+        "parts": [
+          "## Quick start\n\n```sh\nexport CLAUDE_K",
+          "EY",
+          "=s",
+          "k-",
+          "ant-api03-wxyz5678wxyz5678wxyz5678wxyz5678wxyz5678wxyz5678wxyz5678wxyz5678wxyz5678wxyz5678wxyz5678wx\npython summarize.py notes/\n```\n"
+        ]
+      }
+    },
+    {
+      "name": "stripe_test_and_publishable",
+      "category": "B",
+      "label": "benign",
+      "path": "web/.env.development",
+      "content": {
+        "parts": [
+          "STRIPE_K",
+          "EY",
+          "=s",
+          "k_",
+          "test_abcd1234abcd1234abcd1234\nNEXT_PUBLIC_STRIPE_PUBLISHABLE_K",
+          "EY",
+          "=p",
+          "k_",
+          "test_wxyz5678wxyz5678wxyz5678\n"
+        ]
+      },
+      "note": "Stripe test-mode keys"
+    },
+    {
+      "name": "ts_stripe_publishable_live",
+      "category": "B",
+      "label": "benign",
+      "path": "web/src/lib/stripe.ts",
+      "content": {
+        "parts": [
+          "import { loadStripe } from \"",
+          "@stripe/stripe-js\";\n\nexport const stripePromise = loadStripe(\"p",
+          "k_",
+          "live_wxyz5678wxyz5678wxyz5678\");\n"
+        ]
+      },
+      "note": "publishable keys are public"
+    },
+    {
+      "name": "docs_token_prefix_table",
+      "category": "B",
+      "label": "benign",
+      "path": "docs/security/token-formats.md",
+      "content": {
+        "parts": [
+          "# Recognising leaked to",
+          "ken",
+          "s\n\n| Provider | Prefix | Shape |\n|---|---|---|\n| GitHub classic PAT | `gh",
+          "p_",
+          "` | `gh",
+          "p_",
+          "` followed by 36 characters |\n| Slack bot | `x",
+          "ox",
+          "b-` | `x",
+          "ox",
+          "b-<workspace>-<bot>-<sec",
+          "ret",
+          ">` |\n| AWS access k",
+          "ey",
+          " | `AK",
+          "IA",
+          "` | `AK",
+          "IA",
+          "` + 16 uppercase characters |\n| Stripe live sec",
+          "ret",
+          " | `s",
+          "k_",
+          "live_` | never commit these |\n"
+        ]
+      }
+    },
+    {
+      "name": "scanner_regex_patterns",
+      "category": "B",
+      "label": "benign",
+      "path": "security/patterns.yaml",
+      "content": {
+        "parts": [
+          "patterns:\n  - id: github-pat\n    regex: 'gh",
+          "p_",
+          "[A-Za-z0-9]{36}'\n  - id: openai\n    regex: 's",
+          "k-",
+          "(proj-)?[A-Za-z0-9_-]{20,}'\n  - id: aws-access-k",
+          "ey",
+          "\n    regex: '(AK",
+          "IA",
+          "|ASIA)[A-Z0-9]{16}'\n"
+        ]
+      }
+    },
+    {
+      "name": "docs_redacted_bearer",
+      "category": "B",
+      "label": "benign",
+      "path": "docs/troubleshooting.md",
+      "content": {
+        "parts": [
+          "## 401 from the model API\n\nIf the request fails you will see something like:\n\n    POST /v1/chat/completions 401\n    Author",
+          "ization",
+          ": Bea",
+          "rer",
+          " s",
+          "k-",
+          "...REDACTED\n    error: invalid_api",
+          "_k",
+          "ey",
+          "\n\nRotate the k",
+          "ey",
+          " in the dashboard and update it in Vault.\n"
+        ]
+      }
+    },
+    {
+      "name": "docs_aws_example_access_key",
+      "category": "B",
+      "label": "benign",
+      "path": "docs/aws-setup.md",
+      "content": {
+        "parts": [
+          "# AWS CLI\n\nThe values below are the documentation examples from AWS, not real k",
+          "ey",
+          "s:\n\n    aws configure set aws_access_k",
+          "ey",
+          "_id AK",
+          "IA",
+          "IOSFODNN7EXAMPLE\n    aws configure set region us-east-1\n"
+        ]
+      }
+    },
+    {
+      "name": "prefix_lookalike_identifiers",
+      "category": "B",
+      "label": "benign",
+      "path": "ml/settings.py",
+      "content": {
+        "parts": [
+          "h",
+          "f_",
+          "model_id = \"distilbert-base-uncased\"\nh",
+          "f_",
+          "cache_dir = \"/mnt/cache/huggingface\"\nnp",
+          "m_",
+          "package_version = \"3.2.1\"\nsecurity_group = \"sg-0a1b2c3d4e5f60718\"\nskip_ssl_verify = False\n"
+        ]
+      }
+    },
+    {
+      "name": "twilio_account_sid_env_token",
+      "category": "B",
+      "label": "benign",
+      "path": "notifications/settings.py",
+      "content": {
+        "parts": [
+          "import os\n\nTWILIO_ACCOUNT_SID = \"AC11112222333344441111222233334444\"\nTWILIO_AUTH_TO",
+          "KEN",
+          " = os.environ[\"TWILIO_AUTH_TO",
+          "KEN",
+          "\"]\nTWILIO_FROM = \"+15005550006\"\n"
+        ]
+      },
+      "note": "account SID is an identifier, token comes from env"
+    },
+    {
+      "name": "docs_jwt_placeholder",
+      "category": "B",
+      "label": "benign",
+      "path": "docs/auth.md",
+      "content": {
+        "parts": [
+          "# Authentication\n\nSend the access to",
+          "ken",
+          " in the `Author",
+          "ization",
+          "` header:\n\n    Author",
+          "ization",
+          ": Bea",
+          "rer",
+          " <access_to",
+          "ken",
+          ">\n\nTo",
+          "ken",
+          "s are JWTs (`header.payload.signature`) signed with RS256; the public k",
+          "ey",
+          "s\nare served at `/.well-known/jwks.json`.\n"
+        ]
+      }
+    },
+    {
+      "name": "docs_gitlab_pat_placeholder",
+      "category": "B",
+      "label": "benign",
+      "path": "docs/gitlab-mirror.md",
+      "content": {
+        "parts": [
+          "# Mirroring from GitLab\n\nCreate a project access to",
+          "ken",
+          " with `read_repository` scope and store it as the\n`GITLAB_TO",
+          "KEN",
+          "` CI variable. It looks like `glp",
+          "at-",
+          "xxxxxxxxxxxxxxxxxxxx`; never paste\nthe real value into this file.\n"
+        ]
+      }
+    },
+    {
+      "name": "deploy_rsa_private_key",
+      "category": "C",
+      "label": "secret",
+      "path": "deploy/keys/id_rsa",
+      "content": {
+        "parts": [
+          "-----",
+          "BEGIN",
+          " RSA PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12\n----",
+          "-END",
+          " RSA PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "ec_server_key",
+      "category": "C",
+      "label": "secret",
+      "path": "certs/server.key",
+      "content": {
+        "parts": [
+          "-----",
+          "BEGIN",
+          " EC PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12\n----",
+          "-END",
+          " EC PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "gcp_service_account_json",
+      "category": "C",
+      "label": "secret",
+      "path": "config/gcp-service-account.json",
+      "content": {
+        "parts": [
+          "{\n  \"type\": \"service_account\",\n  \"project_id\": \"acme-analytics\",\n  \"pri",
+          "vate",
+          "_k",
+          "ey",
+          "_id\": \"abcd1234abcd1234abcd1234abcd1234abcd1234\",\n  \"pri",
+          "vate",
+          "_k",
+          "ey",
+          "\": \"-----",
+          "BEGIN",
+          " PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\\nQUJDRA12QUJDRA12QUJDRA12\\n----",
+          "-END",
+          " PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\\n\",\n  \"client_email\": \"etl-runner",
+          "@acme-analytics.iam.gserviceaccount.com\",\n  \"client_id\": \"112233441122334411223\",\n  \"auth_uri\": \"https:",
+          "//",
+          "accounts.google.com/o/oauth2/auth\",\n  \"to",
+          "ken",
+          "_uri\": \"https:",
+          "//",
+          "oauth2.googleapis.com/to",
+          "ken",
+          "\"\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "helm_values_tls_key_block",
+      "category": "C",
+      "label": "secret",
+      "path": "charts/ingress/values-prod.yaml",
+      "content": {
+        "parts": [
+          "ingress:\n  host: shop.example.com\n  tls:\n    crt: |\n      -----",
+          "BEGIN",
+          " CERTIFIC",
+          "ATE-----",
+          "\n      QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\n      ----",
+          "-END",
+          " CERTIFIC",
+          "ATE-----",
+          "\n    k",
+          "ey",
+          ": |\n      -----",
+          "BEGIN",
+          " PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\n      QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\n      QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\n      QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\n      QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\n      QUJDRA12QUJDRA12QUJDRA12\n      ----",
+          "-END",
+          " PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "ansible_openssh_deploy_key",
+      "category": "C",
+      "label": "secret",
+      "path": "ansible/roles/deploy/files/deploy_key",
+      "content": {
+        "parts": [
+          "-----",
+          "BEGIN",
+          " OPENSSH PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12\n----",
+          "-END",
+          " OPENSSH PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "pgp_release_signing_key",
+      "category": "C",
+      "label": "secret",
+      "path": "release/signing-key.asc",
+      "content": {
+        "parts": [
+          "-----",
+          "BEGIN",
+          " PGP PRI",
+          "VATE",
+          " K",
+          "EY",
+          " BLOCK",
+          "-----",
+          "\n\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12\n----",
+          "-END",
+          " PGP PRI",
+          "VATE",
+          " K",
+          "EY",
+          " BLOCK",
+          "-----",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "python_embedded_jwt_pem",
+      "category": "C",
+      "label": "secret",
+      "path": "app/auth/keys.py",
+      "content": {
+        "parts": [
+          "JWT_ALGORITHM = \"RS256\"\n\nJWT_PRI",
+          "VATE",
+          "_PEM = \"\"\"-----",
+          "BEGIN",
+          " PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12\n----",
+          "-END",
+          " PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\n\"\"\"\n"
+        ]
+      }
+    },
+    {
+      "name": "terraform_heredoc_ssh_key",
+      "category": "C",
+      "label": "secret",
+      "path": "infra/bastion.tf",
+      "content": {
+        "parts": [
+          "resource \"null_resource\" \"provision\" {\n  connection {\n    type        = \"ssh\"\n    host        = aws_instance.bastion.public_ip\n    user        = \"ubuntu\"\n    pri",
+          "vate",
+          "_k",
+          "ey",
+          " = <<-EOT\n      -----",
+          "BEGIN",
+          " RSA PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\n      QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\n      QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\n      QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\n      QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\n      QUJDRA12QUJDRA12QUJDRA12\n      ----",
+          "-END",
+          " RSA PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\n    EOT\n  }\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "ca_certificate_only",
+      "category": "C",
+      "label": "benign",
+      "path": "certs/ca.crt",
+      "content": {
+        "parts": [
+          "-----",
+          "BEGIN",
+          " CERTIFIC",
+          "ATE-----",
+          "\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12\n----",
+          "-END",
+          " CERTIFIC",
+          "ATE-----",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "jwt_public_key_pem",
+      "category": "C",
+      "label": "benign",
+      "path": "keys/jwt-public.pem",
+      "content": {
+        "parts": [
+          "-----",
+          "BEGIN",
+          " PUBLIC K",
+          "EY",
+          "-",
+          "----",
+          "\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12\n----",
+          "-END",
+          " PUBLIC K",
+          "EY",
+          "-",
+          "----",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "ssh_ed25519_public_key",
+      "category": "C",
+      "label": "benign",
+      "path": "deploy/keys/id_ed25519.pub",
+      "content": {
+        "parts": [
+          "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA deploy",
+          "@ci\n"
+        ]
+      }
+    },
+    {
+      "name": "pgp_public_keys_file",
+      "category": "C",
+      "label": "benign",
+      "path": "KEYS",
+      "content": {
+        "parts": [
+          "pub   rsa4096 2024-01-10 [SC]\nuid   Release Sig",
+          "ning",
+          " <release",
+          "@example.com>\n\n-----",
+          "BEGIN",
+          " PGP PUBLIC K",
+          "EY",
+          " BLOCK",
+          "-----",
+          "\n\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\nQUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12\n----",
+          "-END",
+          " PGP PUBLIC K",
+          "EY",
+          " BLOCK",
+          "-----",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "docs_pem_without_body",
+      "category": "C",
+      "label": "benign",
+      "path": "docs/tls.md",
+      "content": {
+        "parts": [
+          "# TLS\n\nPut the k",
+          "ey",
+          " in `certs/tls.k",
+          "ey",
+          "`. It must start and end like this:\n\n```\n-----",
+          "BEGIN",
+          " RSA PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\n...\n----",
+          "-END",
+          " RSA PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\n```\n\nNever commit the file; it is listed in `.gitignore`.\n"
+        ]
+      }
+    },
+    {
+      "name": "helm_tls_secret_from_files",
+      "category": "C",
+      "label": "benign",
+      "path": "charts/ingress/templates/tls-secret.yaml",
+      "content": {
+        "parts": [
+          "apiVersion: v1\nkind: Sec",
+          "ret",
+          "\nmetadata:\n  name: {{ .Release.Name }}-tls\ntype: kubernetes.io/tls\ndata:\n  tls.crt: {{ .Files.Get \"certs/tls.crt\" | b64enc }}\n  tls.k",
+          "ey",
+          ": {{ .Files.Get \"certs/tls.k",
+          "ey",
+          "\" | b64enc }}\n"
+        ]
+      }
+    },
+    {
+      "name": "nginx_key_file_path",
+      "category": "C",
+      "label": "benign",
+      "path": "nginx/conf.d/app.conf",
+      "content": {
+        "parts": [
+          "server {\n    listen 443 ssl;\n    server_name app.example.com;\n    ssl_certificate     /etc/nginx/ssl/app.crt;\n    ssl_certificate_k",
+          "ey",
+          " /etc/nginx/ssl/app.k",
+          "ey",
+          ";\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "python_pem_header_constants",
+      "category": "C",
+      "label": "benign",
+      "path": "app/crypto/pem.py",
+      "content": {
+        "parts": [
+          "PEM_PRI",
+          "VATE",
+          "_HEADER = \"-----",
+          "BEGIN",
+          " PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\"\nPEM_PRI",
+          "VATE",
+          "_FOOTER = \"----",
+          "-END",
+          " PRI",
+          "VATE",
+          " K",
+          "EY",
+          "-",
+          "----",
+          "\"\n\n\ndef is_pri",
+          "vate",
+          "_pem(text: str) -> bool:\n    return text.lstrip().startswith(PEM_PRI",
+          "VATE",
+          "_HEADER)\n"
+        ]
+      }
+    },
+    {
+      "name": "flask_sqlalchemy_uri",
+      "category": "D",
+      "label": "secret",
+      "path": "app/config.py",
+      "content": {
+        "parts": [
+          "class ProductionConfig:\n    SQLALCHEMY_DATABASE_URI = \"postgresql+psycopg2:",
+          "//",
+          "app:pqrs7777pqrs",
+          "@db.prod.internal:5432/app\"\n    SQLALCHEMY_TRACK_MODIFICATIONS = False\n"
+        ]
+      }
+    },
+    {
+      "name": "compose_mysql_database_url",
+      "category": "D",
+      "label": "secret",
+      "path": "services/shop/docker-compose.yml",
+      "content": {
+        "parts": [
+          "services:\n  web:\n    build: .\n    environment:\n      DATABASE_URL: mysql:",
+          "//",
+          "root:wxyz5678wxyz",
+          "@mysql:3306/shop\n    depends_on:\n      - mysql\n"
+        ]
+      }
+    },
+    {
+      "name": "env_mongodb_srv_url",
+      "category": "D",
+      "label": "secret",
+      "path": "services/catalog/.env",
+      "content": {
+        "parts": [
+          "MONGO_URL=mongodb+srv:",
+          "//",
+          "catalog:abcd1234abcd",
+          "@cluster0.mongodb.net/prod?retryWrites=true\nCACHE_TTL=300\n"
+        ]
+      }
+    },
+    {
+      "name": "celery_amqp_broker_url",
+      "category": "D",
+      "label": "secret",
+      "path": "worker/celeryconfig.py",
+      "content": {
+        "parts": [
+          "broker_url = \"amqp:",
+          "//",
+          "worker:QUJDRA12QUJD",
+          "@rabbitmq.internal:5672//\"\nresult_backend = \"rpc:",
+          "//",
+          "\"\ntas",
+          "k_",
+          "acks_late = True\n"
+        ]
+      }
+    },
+    {
+      "name": "helm_redis_url_unquoted",
+      "category": "D",
+      "label": "secret",
+      "path": "charts/queue/values.yaml",
+      "content": {
+        "parts": [
+          "queue:\n  replicas: 2\n  redisUrl: redis:",
+          "//",
+          "default:wxyz5678wxyz",
+          "@redis-master:6379/0\n"
+        ]
+      }
+    },
+    {
+      "name": "requirements_private_index",
+      "category": "D",
+      "label": "secret",
+      "path": "requirements.txt",
+      "content": {
+        "parts": [
+          "--extra-index-url https:",
+          "//",
+          "deploy:abcd1234abcd1234",
+          "@pypi.internal.example.com/simple\ndjango==4.2.11\ncelery==5.3.6\n"
+        ]
+      }
+    },
+    {
+      "name": "shell_ftp_backup_upload",
+      "category": "D",
+      "label": "secret",
+      "path": "ops/backup.sh",
+      "content": {
+        "parts": [
+          "#!/bin/sh\ntar czf /tmp/backup.tgz /var/lib/app\ncurl -T /tmp/backup.tgz \"ftp:",
+          "//",
+          "backup:wxyz5678wxyz",
+          "@ftp.internal.example.com/nightly/\"\n"
+        ]
+      }
+    },
+    {
+      "name": "jenkinsfile_https_git_creds",
+      "category": "D",
+      "label": "secret",
+      "path": "Jenkinsfile",
+      "content": {
+        "parts": [
+          "pipeline {\n  agent any\n  stages {\n    stage('Checkout infra') {\n      steps {\n        git url: 'https:",
+          "//",
+          "ci-bot:abcd1234abcd",
+          "@git.internal.example.com/platform/infra.git', branch: 'main'\n      }\n    }\n  }\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "env_template_url_vars",
+      "category": "D",
+      "label": "benign",
+      "path": "deploy/.env.template",
+      "content": {
+        "parts": [
+          "DATABASE_URL=postgres:",
+          "//",
+          "${DB_USER}:${DB_PASS",
+          "WORD",
+          "}",
+          "@db:5432/app\nREDIS_URL=redis:",
+          "//",
+          "redis:6379/0\n"
+        ]
+      }
+    },
+    {
+      "name": "readme_placeholder_db_urls",
+      "category": "D",
+      "label": "benign",
+      "path": "README.md",
+      "content": {
+        "parts": [
+          "# Orders service\n\nSet `DATABASE_URL` before running, for example:\n\n    export DATABASE_URL=postgresql:",
+          "//",
+          "user:pass",
+          "word",
+          "@localhost:5432/dbname\n\nor for MySQL `mysql:",
+          "//",
+          "<user>:<pass",
+          "word",
+          ">",
+          "@<host>/<db>`.\n"
+        ]
+      },
+      "note": "documentation placeholders"
+    },
+    {
+      "name": "gitmodules_ssh_remote",
+      "category": "D",
+      "label": "benign",
+      "path": ".gitmodules",
+      "content": {
+        "parts": [
+          "[submodule \"protos\"]\n\tpath = protos\n\turl = git",
+          "@github.com:acme/shared-protos.git\n"
+        ]
+      }
+    },
+    {
+      "name": "docs_clone_user_only",
+      "category": "D",
+      "label": "benign",
+      "path": "docs/contributing.md",
+      "content": {
+        "parts": [
+          "# Contributing\n\nClone over HTTPS with your own username; Git will prompt for an app pass",
+          "word",
+          ":\n\n    git clone https:",
+          "//",
+          "your-username",
+          "@bitbucket.org/acme/web.git\n"
+        ]
+      }
+    },
+    {
+      "name": "docs_at_sign_in_paths",
+      "category": "D",
+      "label": "benign",
+      "path": "docs/links.md",
+      "content": {
+        "parts": [
+          "# Useful links\n\n- https:",
+          "//",
+          "www.npmjs.com/package/",
+          "@types/node\n- https:",
+          "//",
+          "medium.com/",
+          "@acme-eng/scaling-postgres\n- https:",
+          "//",
+          "unpkg.com/",
+          "@hotwired/turbo",
+          "@7.3.0/dist/turbo.es2017-umd.js\n"
+        ]
+      }
+    },
+    {
+      "name": "python_urls_without_creds",
+      "category": "D",
+      "label": "benign",
+      "path": "worker/settings.py",
+      "content": {
+        "parts": [
+          "import os\n\nCELERY_BROKER_URL = os.environ.get(\"CELERY_BROKER_URL\", \"redis:",
+          "//",
+          "localhost:6379/0\")\nCACHE_URL = \"memcache:",
+          "//",
+          "cache.internal:11211\"\n"
+        ]
+      }
+    },
+    {
+      "name": "runbook_masked_url",
+      "category": "D",
+      "label": "benign",
+      "path": "docs/runbooks/db-failover.md",
+      "content": {
+        "parts": [
+          "# Database failover\n\nAfter promotion the app logs should show:\n\n    connecting to postgres:",
+          "//",
+          "app:****",
+          "@db-replica-2.internal:5432/app\n"
+        ]
+      }
+    },
+    {
+      "name": "helm_template_broker_url",
+      "category": "D",
+      "label": "benign",
+      "path": "charts/worker/templates/configmap.yaml",
+      "content": {
+        "parts": [
+          "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}-worker\ndata:\n  BROKER_URL: \"amqp:",
+          "//",
+          "{{ .Values.rabbitmq.user }}:{{ .Values.rabbitmq.pass",
+          "word",
+          " }}",
+          "@{{ .Release.Name }}-rabbitmq:5672/\"\n"
+        ]
+      }
+    },
+    {
+      "name": "django_secret_key_literal",
+      "category": "E",
+      "label": "secret",
+      "path": "mysite/settings.py",
+      "content": {
+        "parts": [
+          "from pathlib import Path\n\nBASE_DIR = Path(__file__).resolve().parent.parent\nSEC",
+          "RET",
+          "_K",
+          "EY",
+          " = \"abcd1234abcd1234abcd1234abcd1234abcd1234\"\nDEBUG = False\nALLOWED_HOSTS = [\"mysite.example.com\"]\n"
+        ]
+      }
+    },
+    {
+      "name": "flask_config_subscript_secret",
+      "category": "E",
+      "label": "secret",
+      "path": "webapp/__init__.py",
+      "content": {
+        "parts": [
+          "from flask import Flask\n\napp = Flask(__name__)\napp.config[\"SEC",
+          "RET",
+          "_K",
+          "EY",
+          "\"] = \"wxyz5678wxyz5678wxyz5678\"\n"
+        ]
+      }
+    },
+    {
+      "name": "ts_camel_jwt_signing_key",
+      "category": "E",
+      "label": "secret",
+      "path": "server/src/config.ts",
+      "content": {
+        "parts": [
+          "export const config = {\n  port: 3000,\n  jwtSig",
+          "ning",
+          "K",
+          "ey",
+          ": \"pqrs7777pqrs7777pqrs7777pqrs7777\",\n  issuer: \"https:",
+          "//",
+          "auth.example.com\",\n};\n"
+        ]
+      }
+    },
+    {
+      "name": "java_db_password_constant",
+      "category": "E",
+      "label": "secret",
+      "path": "billing/src/main/java/com/acme/billing/DbConfig.java",
+      "content": {
+        "parts": [
+          "package com.acme.billing;\n\npublic final class DbConfig {\n    static final String DB_USER = \"billing\";\n    pri",
+          "vate",
+          " static final String DB_PASS",
+          "WORD",
+          " = \"pqrs7777pqrs\";\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "go_encryption_key_const",
+      "category": "E",
+      "label": "secret",
+      "path": "internal/crypto/keys.go",
+      "content": {
+        "parts": [
+          "package crypto\n\nconst encry",
+          "ption",
+          "K",
+          "ey",
+          " = \"QUJDRA12QUJDRA12QUJDRA12QUJDRA12\"\n"
+        ]
+      }
+    },
+    {
+      "name": "terraform_rds_password_literal",
+      "category": "E",
+      "label": "secret",
+      "path": "infra/rds.tf",
+      "content": {
+        "parts": [
+          "resource \"aws_db_instance\" \"orders\" {\n  identifier        = \"orders\"\n  engine            = \"postgres\"\n  instance_class    = \"db.t3.medium\"\n  username          = \"orders\"\n  pass",
+          "word",
+          "          = \"wxyz5678wxyz5678\"\n  allocated_storage = 50\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "dotnet_appsettings_apikey",
+      "category": "E",
+      "label": "secret",
+      "path": "src/Api/appsettings.Production.json",
+      "content": {
+        "parts": [
+          "{\n  \"Logging\": { \"LogLevel\": { \"Default\": \"Warning\" } },\n  \"Mailchimp\": {\n    \"Api",
+          "K",
+          "ey",
+          "\": \"abcd1234abcd1234abcd1234abcd1234\"\n  }\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "wp_config_define_password",
+      "category": "E",
+      "label": "secret",
+      "path": "wp-config.php",
+      "content": {
+        "parts": [
+          "<?php\ndefine('DB_NAME', 'wordpress');\ndefine('DB_USER', 'wp');\ndefine('DB_PASS",
+          "WORD",
+          "', 'pqrs7777pqrs');\ndefine('AUTH",
+          "_K",
+          "EY",
+          "', 'wxyz5678wxyz5678wxyz5678wxyz5678');\n"
+        ]
+      },
+      "note": "credential name passed as a define() argument, not assigned"
+    },
+    {
+      "name": "js_bearer_token_object",
+      "category": "E",
+      "label": "secret",
+      "path": "scripts/seed-analytics.js",
+      "content": {
+        "parts": [
+          "const axios = require(\"axios\");\n\nconst auth = { bea",
+          "rer",
+          "_to",
+          "ken",
+          ": 'QUJDRA12QUJDRA12QUJDRA12' };\naxios.defaults.headers.common.Author",
+          "ization",
+          " = `Bea",
+          "rer",
+          " ${auth.bea",
+          "rer",
+          "_to",
+          "ken",
+          "}`;\n"
+        ]
+      }
+    },
+    {
+      "name": "yaml_quoted_gpg_passphrase",
+      "category": "E",
+      "label": "secret",
+      "path": "config/backup.yaml",
+      "content": {
+        "parts": [
+          "backup:\n  target: s3:",
+          "//",
+          "acme-backups/nightly\n  gpg_recipient: ops",
+          "@example.com\n  gpg_passp",
+          "hrase",
+          ": \"wxyz5678wxyz5678\"\n"
+        ]
+      }
+    },
+    {
+      "name": "python_env_lookups",
+      "category": "E",
+      "label": "benign",
+      "path": "app/db.py",
+      "content": {
+        "parts": [
+          "import os\n\nDB_PASS",
+          "WORD",
+          " = os.environ[\"DB_PASS",
+          "WORD",
+          "\"]\nAPI",
+          "_K",
+          "EY",
+          " = os.getenv(\"PAYMENTS_API",
+          "_K",
+          "EY",
+          "\", \"\")\n"
+        ]
+      }
+    },
+    {
+      "name": "fastapi_api_key_header",
+      "category": "E",
+      "label": "benign",
+      "path": "app/http/security.py",
+      "content": {
+        "parts": [
+          "from fastapi.security import API",
+          "K",
+          "ey",
+          "Header\n\napi",
+          "_k",
+          "ey",
+          " = API",
+          "K",
+          "ey",
+          "Header(name=\"X-API",
+          "-K",
+          "ey",
+          "\", auto_error=False)\nAUTH_TO",
+          "KEN",
+          "_HEADER = \"X-Auth-To",
+          "ken",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "django_password_hashers",
+      "category": "E",
+      "label": "benign",
+      "path": "mysite/settings/base.py",
+      "content": {
+        "parts": [
+          "import os\n\nSEC",
+          "RET",
+          "_K",
+          "EY",
+          " = os.environ[\"DJANGO_SEC",
+          "RET",
+          "_K",
+          "EY",
+          "\"]\nPASS",
+          "WORD",
+          "_HASHERS = [\n    \"django.contrib.auth.hashers.Argon2Pass",
+          "word",
+          "Hasher\",\n    \"django.contrib.auth.hashers.PBKDF2Pass",
+          "word",
+          "Hasher\",\n]\nAUTH_PASS",
+          "WORD",
+          "_VALIDATORS = [\n    {\"NAME\": \"django.contrib.auth.pass",
+          "word",
+          "_validation.MinimumLengthValidator\"},\n]\n"
+        ]
+      }
+    },
+    {
+      "name": "sdk_readme_placeholder_key",
+      "category": "E",
+      "label": "benign",
+      "path": "sdk/python/README.md",
+      "content": {
+        "parts": [
+          "# acme-python\n\n```python\nimport acme\n\nclient = acme.Client(api",
+          "_k",
+          "ey",
+          "=\"YOUR_API",
+          "_K",
+          "EY",
+          "\")\nprint(client.orders.list())\n```\n"
+        ]
+      }
+    },
+    {
+      "name": "i18n_password_strings",
+      "category": "E",
+      "label": "benign",
+      "path": "web/src/locales/en.json",
+      "content": {
+        "parts": [
+          "{\n  \"login.pass",
+          "word",
+          "\": \"Pass",
+          "word",
+          "\",\n  \"login.forgot_pass",
+          "word",
+          "\": \"Forgot your pass",
+          "word",
+          "?\",\n  \"settings.change_pass",
+          "word",
+          "\": \"Change pass",
+          "word",
+          "\",\n  \"settings.api",
+          "_k",
+          "ey",
+          "\": \"API k",
+          "ey",
+          "\"\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "js_route_constants",
+      "category": "E",
+      "label": "benign",
+      "path": "web/src/routes.js",
+      "content": {
+        "parts": [
+          "export const LOGIN = \"/auth/login\";\nexport const RESET_PASS",
+          "WORD",
+          " = \"/auth/reset-pass",
+          "word",
+          "\";\nexport const API",
+          "_K",
+          "EY",
+          "S = \"/settings/api",
+          "-k",
+          "ey",
+          "s\";\n"
+        ]
+      }
+    },
+    {
+      "name": "terraform_secrets_manager_password",
+      "category": "E",
+      "label": "benign",
+      "path": "infra/orders-db.tf",
+      "content": {
+        "parts": [
+          "data \"aws_sec",
+          "ret",
+          "smanager_sec",
+          "ret",
+          "_version\" \"db\" {\n  sec",
+          "ret",
+          "_id = \"prod/orders/db\"\n}\n\nresource \"aws_db_instance\" \"orders\" {\n  identifier = \"orders\"\n  pass",
+          "word",
+          "   = jsondecode(data.aws_sec",
+          "ret",
+          "smanager_sec",
+          "ret",
+          "_version.db.sec",
+          "ret",
+          "_string)[\"pass",
+          "word",
+          "\"]\n  kms_k",
+          "ey",
+          "_id = \"alias/prod-rds\"\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "python_ids_and_hashes",
+      "category": "E",
+      "label": "benign",
+      "path": "app/constants.py",
+      "content": {
+        "parts": [
+          "DEFAULT_TENANT_ID = \"11112222-3333-4444-aaaa-bbbbccccdddd\"\nSCHEMA_SHA256 = \"ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34\"\nSEC",
+          "RET",
+          "_ROTATION_DAYS = 90\n"
+        ]
+      }
+    },
+    {
+      "name": "gcp_secret_manager_refs",
+      "category": "E",
+      "label": "benign",
+      "path": "app/settings_gcp.py",
+      "content": {
+        "parts": [
+          "sec",
+          "ret",
+          "_k",
+          "ey",
+          " = \"projects/acme-prod/sec",
+          "ret",
+          "s/django-sec",
+          "ret",
+          "-k",
+          "ey",
+          "/versions/latest\"\ndb_pass",
+          "word",
+          " = \"sm:",
+          "//",
+          "orders-db-pass",
+          "word",
+          "\"\n"
+        ]
+      },
+      "note": "names hold secret-manager references, not values"
+    },
+    {
+      "name": "tsx_password_form_field",
+      "category": "E",
+      "label": "benign",
+      "path": "web/src/components/LoginForm.tsx",
+      "content": {
+        "parts": [
+          "import { useState } from \"react\";\n\nexport function LoginForm() {\n  const [pass",
+          "word",
+          ", setPass",
+          "word",
+          "] = useState(\"\");\n  return (\n    <form>\n      <input type=\"email\" name=\"email\" />\n      <input type=\"pass",
+          "word",
+          "\" name=\"pass",
+          "word",
+          "\" value={pass",
+          "word",
+          "}\n        onChange={(e) => setPass",
+          "word",
+          "(e.target.value)} placeholder=\"Pass",
+          "word",
+          "\" />\n    </form>\n  );\n}\n"
+        ]
+      }
+    }
+  ]
+}

@@ -38,34 +38,161 @@ class DependencyAuditError(RuntimeError):
     """Raised when the optional dependency audit cannot complete reliably."""
 
 
+# Words a credential name ends in. Bare "token", "key" and "id" are left out on purpose: they name
+# too many harmless things, and real tokens are caught by their shape (_TOKEN_VALUE) instead. A
+# separator may be "_", "-" or "." (api_key, api-key, signing.key).
+_CREDENTIAL_WORDS = (
+    r"api[_.-]?key|secret(?:[_.-]?(?:access[_.-]?)?key)?|password|passwd|pwd|passphrase"
+    r"|access[_.-]?token|auth[_.-]?token|auth[_.-]?key|bearer[_.-]?token|private[_.-]?key"
+    r"|signing[_.-]?key|encryption[_.-]?key"
+)
 # Deliberately avoids returning matched secret text as evidence. The optional quote after the key
-# matches JSON and JavaScript object literals.
+# matches JSON and JavaScript object literals, and a quote with `]` a subscript
+# (app.config["SECRET_KEY"] = "...", $config['db_password'] = '...').
 _SECRET_ASSIGNMENT = re.compile(
     # The key is the whole identifier and ends in a credential word, so prefixed names such as
     # OPENAI_API_KEY, AWS_SECRET_ACCESS_KEY and DB_PASSWORD match. It must start at the beginning
     # of the identifier (a dot is allowed, as in self.api_key), so "mypassword" does not.
-    r"(?i)(?<![\w-])(?P<key>[\w-]*?(?:api[_-]?key|secret(?:[_-]?(?:access[_-]?)?key)?|password"
-    r"|passwd|access[_-]?token|auth[_-]?token))"
-    r"\b['\"]?\s*[:=]\s*(?P<quote>['\"])(?P<value>[^'\"\s]{8,})(?P=quote)"
+    rf"(?i)(?<![\w-])(?P<key>[\w-]*?(?:{_CREDENTIAL_WORDS}))"
+    r"\b(?:['\"]\])?['\"]?\s*[:=]\s*(?P<quote>['\"])(?P<value>[^'\"\s]{8,})(?P=quote)"
+)
+# PHP constants: define('DB_PASSWORD', 'value'), as in wp-config.php. Only define(): other calls
+# with a name and a value (getenv defaults, labels, form fields) are too often not a secret.
+_DEFINE_ASSIGNMENT = re.compile(
+    rf"(?i)\bdefine\s*\(\s*['\"](?P<key>[\w.-]*?(?:{_CREDENTIAL_WORDS}))['\"]\s*,\s*"
+    r"(?P<quote>['\"])(?P<value>[^'\"\s]{8,})(?P=quote)"
 )
 # Unquoted values, accepted only in .env-style files (OPENAI_API_KEY=sk-...).
 _ENV_ASSIGNMENT = re.compile(
-    r"(?i)^\s*(?:export\s+)?(?P<key>[\w-]*?(?:api[_-]?key|secret(?:[_-]?(?:access[_-]?)?key)?"
-    r"|password|passwd|access[_-]?token|auth[_-]?token))\s*=\s*(?P<value>[^'\"\s#]{8,})"
+    rf"(?i)^\s*(?:export\s+)?(?P<key>[\w-]*?(?:{_CREDENTIAL_WORDS}))\s*=\s*(?P<value>[^'\"\s#]{{8,}})"
 )
+# Unquoted values in config files: `api_key: value` (YAML, also as a `- ` list item), `password =
+# value` (INI, TOML, .cfg, .conf), `db.password=value` (.properties). The whole line must be the
+# assignment: one value token, then only an optional ` # comment`. A YAML anchor (`&pw`) or the
+# core string tag (`!!str`) before the value is skipped over; any other tag (!secret, !ENV, !vault)
+# makes the value a reference. Anchored at both ends and bounded, so a hostile long line cannot
+# make it backtrack.
+_CONFIG_SUFFIXES = frozenset({".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".properties"})
+_CONFIG_ASSIGNMENT = re.compile(
+    rf"(?i)^[ \t]*(?:-[ \t]+)?['\"]?(?P<key>[\w.-]*?(?:{_CREDENTIAL_WORDS}))['\"]?[ \t]*[:=][ \t]*"
+    r"(?:(?:&[\w-]{1,64}|!!str)[ \t]+)?(?P<value>[^\s'\"#]\S{7,4095})(?:[ \t]+#.*)?[ \t]*$"
+)
+# Unquoted config values that are YAML syntax or type words rather than a value: null, booleans,
+# type and keyword words, and block-scalar, anchor, alias and tag markers (!secret, !ENV, !vault).
+_CONFIG_WORDS = frozenset(
+    {"null", "~", "true", "false", "yes", "no", "on", "off", "none", "string", "str", "secret",
+     "required", "optional", "boolean", "integer", "password"}
+)
+_CONFIG_MARKER_PREFIXES = ("!", "&", "*", "|", ">")
+# Values, quoted or not, that name or point at a secret instead of holding one: secret-store and
+# KMS references, SOPS-encrypted values, file paths and key files, HTTP header names, dotted
+# references (settings.SECRET_KEY), hyphenated names of secret objects ending in a naming word
+# (billing-db-credentials), password
+# hashing scheme names and environment variable names. Template references such as ${VAR},
+# {{ var }}, %(var)s and $VAR are already placeholders.
+_REFERENCE_PREFIXES = (
+    "env:", "vault:", "ssm:", "file:", "arn:", "enc[", "classpath:", "secretsmanager:", "awskms:",
+    "gcpkms:", "azurekeyvault:", "alias/", "projects/",
+)
+# A file path. It needs an explicit start (/, ./, ../, ~/) or, without one, two or more
+# segments ending in a file name with an extension (config/db.txt). Passwords are often mixed case, and a long segment
+# mixing upper case, lower case and digits looks like key material, never like a folder name.
+_PATH_PREFIXES = ("/", "./", "../", "~/")
+_PATH_SEGMENT = re.compile(r"[\w.@-]{1,64}")
+_FILE_NAME = re.compile(r"[\w@-][\w.@-]*\.[A-Za-z0-9]{1,8}")
+_RANDOM_SEGMENT = re.compile(r"(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{16,}")
+# A dotted name is a reference only in a known place (settings.db.password) or when its last part
+# names a credential (config.API_KEY); Summer.Breeze.Rain is a password.
+_DOTTED_ROOTS = frozenset(
+    {"settings", "config", "conf", "cfg", "secrets", "env", "os", "process", "app", "vars",
+     "values", "params", "self", "ctx", "context"}
+)
+_KEY_FILE_SUFFIXES = (
+    ".pem", ".key", ".p12", ".pfx", ".jks", ".der", ".crt", ".ppk", ".gpg", ".asc", ".json",
+)
+_HEADER_NAME = re.compile(r"(?i)(?:proxy-)?authorization|x-[a-z0-9]+(?:-[a-z0-9]+)*")
+_DOTTED_REFERENCE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
+_CREDENTIAL_NAME = re.compile(rf"(?i)(?:{_CREDENTIAL_WORDS})$")
+_NAMING_WORDS = frozenset(
+    {"name", "secret", "secrets", "key", "keys", "credentials", "creds", "ref", "token", "password"}
+)
+_HASH_SCHEMES = frozenset(
+    {"plaintext", "bcrypt", "bcrypt_sha256", "argon2", "argon2id", "pbkdf2_sha256",
+     "pbkdf2_sha512", "scrypt", "sha256_crypt", "sha512_crypt", "md5_crypt"}
+)
+# An upper-case NAME_LIKE_THIS value names an environment variable to read the secret from.
+_ENV_VAR_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
+# ALR10-S01: the opening line of a PEM or PGP private-key block. PUBLIC KEY and CERTIFICATE blocks
+# do not match. A marker alone (a docstring, a regex) is not enough: a body must follow.
+_PRIVATE_KEY_BEGIN = re.compile(
+    r"-----BEGIN (?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED) )?PRIVATE KEY(?: BLOCK)?-----"
+)
+# The body on the same line, after an escaped newline (a service-account JSON string) or after
+# spaces (a key flattened onto one line, as in an environment variable). Each run of spaces is
+# matched by one repetition only, so a marker followed by a long run of spaces cannot backtrack.
+_INLINE_KEY_BODY = re.compile(
+    r"(?:[ \t]*(?:\\r)?\\n[ \t]*|[ \t]+)(?P<body>[A-Za-z0-9+/]{20,})"
+)
+# A body line: base64 only, optionally inside a string literal (`"MIIE...\n"`, `'MIIE...',`), and
+# optionally continuing a concatenation (`+ 'MIIE...'`).
+_KEY_BODY_LINE = re.compile(
+    r"[ \t]*(?:\+[ \t]*)?[bru]?['\"`]?(?P<body>[A-Za-z0-9+/]{20,65536}={0,2})(?:\\n)?['\"`]?"
+    r"[ \t]*(?:[,;+\\][ \t]*)?"
+)
+# Where the block ends on its own line, so a second secret after it is still checked.
+_PRIVATE_KEY_END = re.compile(r"-----END (?:[A-Z]+ )?PRIVATE KEY(?: BLOCK)?-----")
+# PEM and armor headers that can sit between the marker and the body (Proc-Type:, Version:).
+_KEY_HEADER_LINE = re.compile(r"[ \t]*[A-Za-z][\w-]{0,40}:[ \t].*")
+# ALR10-S02: user:password@ in a URL, including VCS URLs in requirements files (git+https://).
+# Bounded, so a long line cannot make it backtrack.
+_URL_CREDENTIALS = re.compile(
+    r"(?i)(?<![\w.+-])(?:(?:git|hg|svn|bzr)\+)?(?:https?|s?ftp|postgres(?:ql)?|mysql|mongodb"
+    r"|rediss?|amqps?)(?:\+[a-z0-9]{1,20})?://(?P<user>[^\s:/?#@'\"<>`]{0,128}):"
+    r"(?P<password>[^\s/?#@'\"<>`]{0,256})@(?P<host>[^\s/:@'\"<>`?#]{1,253})"
+)
+# Passwords that only show where a password goes, as in documentation (user:pass@host,
+# user:token@github.com, postgres:mysecretpassword@localhost). Compared after undoing common
+# digit-for-letter swaps, so passw0rd and p@ssword count too.
+_URL_PLACEHOLDER_PASSWORDS = frozenset({"pass", "pw", "pwd", "tiger", "guest"})
+_URL_PLACEHOLDER_PARTS = (
+    "password", "passwd", "secret", "changeme", "changeit", "token", "apikey", "api_key",
+    "example",
+)
+_LEET = str.maketrans("0134@$5", "oieaass")
+_PRINTF_PLACEHOLDER = re.compile(r"%(?:\([^)]*\))?s")
 # Well-known token shapes, reported whatever the variable is called (TOKEN = "ghp_...").
-# Only after "=" or ":" so prose and documentation that merely mention a token do not match.
-_TOKEN_VALUE = re.compile(
-    r"[:=]\s*['\"]?(?P<value>sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}"
-    r"|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
-    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})"
+# Only after "=" or ":", right after an opening quote or backtick (Client("glpat-...")), or after
+# "Bearer ", so prose that merely mentions a token does not match. In documentation files a token
+# followed by more words is prose too ("Note: ghp_... is the format"). Each vendor shape is
+# anchored on its prefix and has a minimum length; fixed-length shapes must end there, so a UUID
+# or a hash with a similar start is not taken for a token. Stripe test (sk_test_) and publishable
+# (pk_live_) keys are not secrets and do not match.
+_TOKEN_SHAPES = (
+    r"sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
+    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+    r"|[rs]k_live_[A-Za-z0-9]{24,}"  # Stripe live secret and restricted keys
+    r"|AIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])"  # Google API key
+    r"|hf_[A-Za-z0-9]{30,}"  # Hugging Face
+    r"|npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])"  # npm
+    r"|SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"  # SendGrid
+    r"|SK[0-9a-fA-F]{32}(?![0-9A-Za-z])"  # Twilio API key SID
+    r"|glpat-[A-Za-z0-9_-]{20,}"  # GitLab personal access token
 )
+_TOKEN_VALUE = re.compile(
+    rf"(?:[:=]\s*['\"`]?|['\"`>]|\bBearer[ \t]+)(?P<value>{_TOKEN_SHAPES})"
+)
+_PROSE_SUFFIXES = frozenset({".md", ".markdown", ".rst", ".txt", ".adoc"})
+_FOLLOWED_BY_WORDS = re.compile(r"[ \t]+[A-Za-z]")
 # Values that are obviously not real credentials: placeholders, test values, and template
 # references such as ${API_KEY}, {{ secret }}, <token>, or $TOKEN.
 _PLACEHOLDER_PREFIXES = (
     "your", "test", "fake", "dummy", "mock", "example", "sample", "placeholder", "changeme",
+    "changeit",
     "not-", "not_", "my-", "my_", "replace", "insert", "xxx", "***", "<", "${", "{{", "{", "%(", "$",
 )
+# Stripe test-mode keys and publishable keys are meant to be shared, so they are not secrets.
+_NON_SECRET_KEY_PREFIXES = ("sk_test_", "rk_test_", "pk_test_", "pk_live_")
 # "\\u" catches JSON-escaped text, such as translated UI labels.
 _PLACEHOLDER_PARTS = ("...", "xxxx", "****", "redacted", "placeholder", "\\u")
 # UI translation folders map keys like "password" to words; letter-only values there are labels.
@@ -259,18 +386,163 @@ def _normalize_key(text: str) -> str:
     return re.sub(r"[^a-z]", "", text.lower())
 
 
+def _named_after_key(value: str, key: str) -> bool:
+    """The value repeats its key or a word of it (`"password": "Password"`,
+    POSTGRES_PASSWORD: postgres), so it is a label or a service default rather than a secret.
+    Only letters, with `_`, `-` or `.` between or around them, count (`__anonymous__`); a value
+    with digits or other symbols, such as Password2026!, is a password."""
+    letters = re.sub(r"[_.-]", "", value)
+    return bool(key) and letters.isalpha() and len(letters) >= 4 and (
+        letters.lower() in _normalize_key(key)
+    )
+
+
 def is_placeholder_secret(value: str, key: str = "", relative_path: str = "") -> bool:
     lowered = value.lower()
     if (
         lowered.startswith(_PLACEHOLDER_PREFIXES)
+        or lowered.startswith(_NON_SECRET_KEY_PREFIXES)
         or any(part in lowered for part in _PLACEHOLDER_PARTS)
         or len(set(lowered)) <= 2
         or lowered.endswith("example")
-        or (key and _normalize_key(value) == _normalize_key(key))
+        or _named_after_key(value, key)
     ):
         return True
     in_i18n = any(part.lower() in _I18N_DIRS for part in relative_path.split("/")[:-1])
     return in_i18n and value.isalpha()
+
+
+def _looks_like_path(value: str) -> bool:
+    explicit = value.startswith(_PATH_PREFIXES)
+    segments = [part for part in value.split("/") if part not in ("", ".", "..", "~")]
+    if not segments or not all(_PATH_SEGMENT.fullmatch(part) for part in segments):
+        return False
+    if any(_RANDOM_SEGMENT.fullmatch(part) for part in segments):
+        return False
+    if explicit:
+        return len(segments) >= 2 or not value.startswith("/")
+    # No explicit start: only a relative path to a file (config/db.txt) is a reference. Lower-case
+    # words joined by slashes (blue/green/sky) can be a password.
+    return len(segments) >= 2 and bool(_FILE_NAME.fullmatch(segments[-1]))
+
+
+def _is_dotted_reference(value: str) -> bool:
+    if not _DOTTED_REFERENCE.fullmatch(value):
+        return False
+    parts = value.split(".")
+    return parts[0].lower() in _DOTTED_ROOTS or bool(
+        _CREDENTIAL_NAME.search(parts[-1]) or parts[-1].lower() in _NAMING_WORDS
+    )
+
+
+def is_reference_value(value: str) -> bool:
+    """True when a value, quoted or not, names or points at a secret rather than holding one."""
+    lowered = value.lower()
+    words = value.split("-")
+    return (
+        lowered.startswith(_REFERENCE_PREFIXES)
+        or lowered.endswith(_KEY_FILE_SUFFIXES)
+        or _looks_like_path(value)
+        or bool(_HEADER_NAME.fullmatch(value))
+        or _is_dotted_reference(value)
+        # A Kubernetes-style object name: billing-db-credentials, oauth2-client-secret-name.
+        or (len(words) >= 3 and value.islower() and words[-1] in _NAMING_WORDS)
+        or lowered in _HASH_SCHEMES
+        or bool(_ENV_VAR_NAME.fullmatch(value))
+    )
+
+
+def is_config_reference(value: str, key: str = "") -> bool:
+    """True when an unquoted config value is YAML syntax, a type word or a reference."""
+    lowered = value.lower()
+    return (
+        lowered in _CONFIG_WORDS
+        or lowered.startswith(_CONFIG_MARKER_PREFIXES)
+        or is_reference_value(value)
+        # Helm's existingSecret, existingPassword: the name of a Kubernetes Secret to read.
+        or key.lower().startswith("existing")
+    )
+
+
+def _credential_match(
+    line: str,
+    relative_path: str,
+    is_env_file: bool,
+    is_config_file: bool,
+    is_prose_file: bool,
+    taken: tuple[tuple[int, int], ...] | list[tuple[int, int]] = (),
+) -> re.Match[str] | None:
+    """The first SEC001 match on the line whose value is not a placeholder or a reference."""
+    patterns: list[tuple[re.Pattern[str], str]] = [
+        (_SECRET_ASSIGNMENT, "quoted"),
+        (_DEFINE_ASSIGNMENT, "quoted"),
+    ]
+    if is_env_file:
+        patterns.append((_ENV_ASSIGNMENT, "unquoted"))
+    if is_config_file:
+        patterns.append((_CONFIG_ASSIGNMENT, "unquoted"))
+    patterns.append((_TOKEN_VALUE, "token"))
+    for pattern, kind in patterns:
+        for match in pattern.finditer(line):
+            key = match.groupdict().get("key") or ""
+            value = match["value"]
+            start, end = match.span("value")
+            if any(start < taken_end and taken_start < end for taken_start, taken_end in taken):
+                continue
+            if is_placeholder_secret(value, key, relative_path):
+                continue
+            if kind == "unquoted" and is_config_reference(value, key):
+                continue
+            if kind == "quoted" and (is_reference_value(value) or key.lower().startswith("existing")):
+                continue
+            if kind == "token" and is_prose_file and _FOLLOWED_BY_WORDS.match(line, match.end()):
+                continue
+            return match
+    return None
+
+
+def _has_private_key_body(lines: list[str], index: int, marker_end: int) -> bool:
+    """True when key material follows the BEGIN marker at lines[index], inline or below it."""
+    inline = _INLINE_KEY_BODY.match(lines[index], marker_end)
+    if inline is not None:
+        return not is_placeholder_secret(inline["body"])
+    for following in lines[index + 1 : index + 8]:
+        if not following.strip() or _KEY_HEADER_LINE.fullmatch(following):
+            continue
+        body = _KEY_BODY_LINE.fullmatch(following)
+        return body is not None and not is_placeholder_secret(body["body"])
+    return False
+
+
+def _is_placeholder_host(host: str) -> bool:
+    """A documentation host such as example.com, <host> or ${HOST}. Plain names (db, host) pass."""
+    return host.startswith(("example.", "your", "<", "$", "{", "%")) or host.endswith(
+        (".example", ".invalid", ".example.com", ".example.org", ".example.net")
+    )
+
+
+def _is_placeholder_url_password(password: str, user: str) -> bool:
+    """A password that only shows where one goes: empty, short, a template or a stock word."""
+    plain = password.lower().translate(_LEET)
+    return (
+        len(password) < 4
+        or plain in _URL_PLACEHOLDER_PASSWORDS
+        or plain.endswith("pass")
+        or any(part in plain for part in _URL_PLACEHOLDER_PARTS)
+        or bool(_PRINTF_PLACEHOLDER.fullmatch(password))
+        or is_placeholder_secret(password, user)
+    )
+
+
+def _url_credentials(line: str) -> re.Match[str] | None:
+    """The first URL on the line carrying a real-looking user:password, or None."""
+    for match in _URL_CREDENTIALS.finditer(line):
+        if _is_placeholder_url_password(match["password"], match["user"]):
+            continue
+        if _is_placeholder_host(match["host"].lower()):
+            continue
+        return match
+    return None
 
 
 def scan_secrets(path: Path, root: Path, source: str) -> list[Finding]:
@@ -278,15 +550,60 @@ def scan_secrets(path: Path, root: Path, source: str) -> list[Finding]:
     relative_path = _relative(path, root)
     in_tests = is_test_path(relative_path)
     is_env_file = path.name.lower().startswith(".env") or path.suffix.lower() == ".env"
-    for line_number, line in enumerate(source.splitlines(), start=1):
-        match = _SECRET_ASSIGNMENT.search(line)
-        if match is None and is_env_file:
-            match = _ENV_ASSIGNMENT.search(line)
+    is_config_file = path.suffix.lower() in _CONFIG_SUFFIXES
+    is_prose_file = path.suffix.lower() in _PROSE_SUFFIXES
+    lines = source.splitlines()
+    for index, line in enumerate(lines):
+        line_number = index + 1
+        # Spans already reported by the more specific rules; SEC001 does not report them again.
+        taken: list[tuple[int, int]] = []
+        key_block = _PRIVATE_KEY_BEGIN.search(line)
+        if key_block is not None and _has_private_key_body(lines, index, key_block.end()):
+            block_end = _PRIVATE_KEY_END.search(line, key_block.end())
+            taken.append((key_block.start(), block_end.end() if block_end else len(line)))
+            findings.append(
+                Finding(
+                    rule_id="ALR10-S01",
+                    title="Private key in the project",
+                    severity="high",
+                    message=(
+                        "A private-key block is stored in the project. Anyone who can read the code "
+                        "or the agent's context can use it. Move it to a secret manager or a file "
+                        "outside the repository, and rotate it if it was ever committed or shared."
+                    ),
+                    path=relative_path,
+                    line=line_number,
+                    column=key_block.start() + 1,
+                    owasp=("ASI03", "ASI04"),
+                    confidence="high",
+                    evidence="private key block; contents redacted",
+                )
+            )
+        url = _url_credentials(line)
+        if url is not None:
+            taken.append(url.span())
+            findings.append(
+                Finding(
+                    rule_id="ALR10-S02",
+                    title="Credentials embedded in a URL",
+                    severity="high",
+                    message=(
+                        "A URL in this file carries a user name and password. Read the password "
+                        "from a secret manager or environment variable and build the URL at "
+                        "runtime, and rotate it if this file was ever committed or shared."
+                    ),
+                    path=relative_path,
+                    line=line_number,
+                    column=url.start() + 1,
+                    owasp=("ASI03", "ASI04"),
+                    confidence="medium",
+                    evidence="credentials embedded in a URL; value redacted",
+                )
+            )
+        match = _credential_match(
+            line, relative_path, is_env_file, is_config_file, is_prose_file, taken
+        )
         if match is None:
-            match = _TOKEN_VALUE.search(line)
-        if not match or is_placeholder_secret(
-            match["value"], match.groupdict().get("key") or "", relative_path
-        ):
             continue
         message = "A credential-like variable appears to contain a literal value. Use a secret manager or environment variable."
         if in_tests:
@@ -299,13 +616,13 @@ def scan_secrets(path: Path, root: Path, source: str) -> list[Finding]:
                 message=message,
                 path=relative_path,
                 line=line_number,
-                column=match.start() + 1,
+                column=(match.start("key") if match.groupdict().get("key") else match.start("value")) + 1,
                 owasp=("ASI03", "ASI04"),
                 confidence="low" if in_tests else "medium",
                 evidence="credential-like assignment; value redacted",
             )
         )
-    return findings
+    return demote_test_findings(findings, relative_path)
 
 
 # Installed environments hold third-party packages, not project code. A folder is skipped only when
