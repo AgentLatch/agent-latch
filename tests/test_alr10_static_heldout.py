@@ -9,6 +9,12 @@ measured rates; it is not evidence of performance on real repositories.
 Secrets the rules do not catch today are listed in ``KNOWN_MISSES`` and benign cases they still
 flag in ``KNOWN_FALSE_POSITIVES``. Both are asserted exactly, so a rule change that moves a case
 shows up here as a deliberate edit.
+
+Measured on 2026-12-05 with the rules as first written: recall 42/44 (95%), false positives 0/45
+(0%). One miss was a bug in the ALR10-S02 host check (the real host ``db`` was taken for a
+placeholder); it was fixed with its own unit test, and that is the only change made after
+measuring. Now: recall 43/44 (98%), false positives 0/45 (0%). The targets below are the ticket's,
+under both numbers.
 """
 
 from __future__ import annotations
@@ -27,7 +33,10 @@ ALR10_STATIC_RULES = frozenset({"AGENTLATCH-SEC001", "ALR10-S01", "ALR10-S02"})
 MIN_RECALL = 0.85
 MAX_FALSE_POSITIVE_RATE = 0.05
 
-KNOWN_MISSES: set[str] = set()
+KNOWN_MISSES = {
+    # Config values are matched as one token; a multi-word passphrase is not read.
+    "yaml passphrase with spaces",
+}
 KNOWN_FALSE_POSITIVES: set[str] = set()
 
 
@@ -70,7 +79,6 @@ def test_set_is_large_enough_and_covers_every_section() -> None:
     assert len({case["name"] for case in cases}) == len(cases)
 
 
-@pytest.mark.xfail(strict=True, reason="the detectors land in the following commits")
 def test_measured_recall_and_false_positive_rate(outcomes: dict[str, bool]) -> None:
     cases = _cases()
     secrets = [case["name"] for case in cases if case["label"] == "secret"]
