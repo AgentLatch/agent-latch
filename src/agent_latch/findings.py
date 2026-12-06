@@ -19,9 +19,55 @@ def is_test_path(relative_path: str) -> bool:
 
 # Rules whose findings in test files are reported at low severity (SEC001 handles this itself).
 TEST_DEMOTED_RULES = frozenset(
-    {"AGENTLATCH-PY001", "AGENTLATCH-AG004", "AGENTLATCH-AG006", "AGENTLATCH-AG007", "ALR07-S01",
-     "ALR14-S01"}
+    {
+        "AGENTLATCH-PY001",
+        "AGENTLATCH-AG004",
+        "AGENTLATCH-AG006",
+        "AGENTLATCH-AG007",
+        "ALR07-S01",
+        "ALR10-S01",
+        "ALR10-S02",
+        "ALR14-S01",
+        "ALR17-S01",
+        "ALR17-S02",
+    }
 )
+
+# How far a reader should trust a finding before reading the code, derived from `confidence`.
+# These are review states for a static heuristic, never a proof: no tier means "confirmed".
+VERDICTS = {"high": "strong", "medium": "probable", "low": "needs_review"}
+# "Severity requires impact": a heuristic that is itself unsure what it saw is not reported above
+# this level, so a low-confidence guess cannot fail a build as if it were a demonstrated problem.
+LOW_CONFIDENCE_SEVERITY_CAP = "medium"
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+
+
+def verdict(finding: Finding) -> str:
+    """'strong', 'probable' or 'needs_review'. An unknown confidence is treated as needs_review."""
+    return VERDICTS.get(finding.confidence, "needs_review")
+
+
+def cap_by_confidence(findings: list[Finding]) -> list[Finding]:
+    """Lower a low-confidence finding above the cap to the cap and say so in its message.
+
+    Unknown severity is left alone, so it still fails closed.
+    """
+    cap = _SEVERITY_RANK[LOW_CONFIDENCE_SEVERITY_CAP]
+    capped: list[Finding] = []
+    for finding in findings:
+        rank = _SEVERITY_RANK.get(finding.severity)
+        if finding.confidence == "low" and rank is not None and rank < cap:
+            finding = replace(
+                finding,
+                severity=LOW_CONFIDENCE_SEVERITY_CAP,
+                message=(
+                    finding.message
+                    + f" Reported at {LOW_CONFIDENCE_SEVERITY_CAP} severity at most because the"
+                    f" check has low confidence (was {finding.severity}); review it."
+                ),
+            )
+        capped.append(finding)
+    return capped
 
 
 def demote_test_findings(findings: list[Finding], relative_path: str) -> list[Finding]:

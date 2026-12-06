@@ -13,3 +13,6 @@ SEC001 tests/test_scanner.py
    
 
 
+
+# Synthetic example credential in the CrewAI scenarios; not a real password.
+SEC001 mcp-server/examples/crewai_scenarios.py:69

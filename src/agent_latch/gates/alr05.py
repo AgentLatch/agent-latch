@@ -81,6 +81,7 @@ from agent_latch.runtime.text.engine import (
 from agent_latch.runtime.text.engine import verdict as _text_verdict
 
 GATE_ID = "ALR05"
+GATE_API = 1  # the gate contract version (agent_latch.runtime.gate_api)
 # Every ALR05 check cites its gate's OWASP categories (agent_latch.catalog).
 OWASP = list(gate(GATE_ID).owasp)
 

@@ -138,7 +138,7 @@ Suppressions written inside the scanned project (`.agent-latch-ignore`, inline i
 **See the result:** the terminal shows each finding with its rule, file and line, and OWASP mapping. This is real output for the example above (shortened):
 
 ```text
-Findings: 12
+Findings: 15
 
 [HIGH] MAN001 (ALR09) High-risk tool without human approval
   agent-manifest.yaml:29:1
@@ -436,7 +436,9 @@ sequenceDiagram
 | `AG005` | `ALR07` | Agent given an unrestricted built-in tool (shell, Python REPL, unscoped file access) | ASI02 Tool Misuse and Exploitation; ASI05 / ASI03 |
 | `AG006` | `ALR09` | Human approval turned off for agent actions (`human_input_mode="NEVER"` with code execution, `auto_approve=True`, `permission_mode="bypassPermissions"` or `"acceptEdits"`, a `can_use_tool` callback that always allows) | ASI09 Human-Agent Trust Exploitation; ASI05 / ASI02 |
 | `AG007` | `ALR08` | Agent loop with no effective limit (`max_iterations=None`, very high limits, `while True` around an agent call) | ASI08 Cascading Failures |
-| `SEC001` | `ALR10` | Credential-like quoted assignments; matched value is redacted | ASI03 Identity and Privilege Abuse; ASI04 Agentic Supply Chain Vulnerabilities |
+| `SEC001` | `ALR10` | Credential-like assignments (quoted anywhere, unquoted in `.env` and config files) and known token shapes; matched value is redacted | ASI03 Identity and Privilege Abuse; ASI04 Agentic Supply Chain Vulnerabilities |
+| `ALR10-S01` | `ALR10` | Private-key block (PEM or PGP) with a body; key material is never reported | ASI03 Identity and Privilege Abuse; ASI04 Agentic Supply Chain Vulnerabilities |
+| `ALR10-S02` | `ALR10` | Credentials embedded in a URL (`scheme://user:password@host`); URL, host, user and password are never reported | ASI03 Identity and Privilege Abuse; ASI04 Agentic Supply Chain Vulnerabilities |
 | `DEP001` | `ALR11` | Known advisory for a package in an audited requirements file | ASI04 Agentic Supply Chain Vulnerabilities |
 | `MAN001` | `ALR09` | Manifest tool with a high-risk capability and no human-approval gate | ASI02 Tool Misuse and Exploitation; ASI05 / ASI03; ASI09 |
 | `MAN002` | `ALR07` | Manifest tool with wildcard permissions | ASI02 Tool Misuse and Exploitation; ASI03 Identity and Privilege Abuse |
@@ -457,6 +459,8 @@ sequenceDiagram
 | `ALR14-S01` | `ALR14` | Agent writes to its own prompts, instructions, or settings | ASI10 Rogue Agents |
 | `ALR14-S02` | `ALR14` | Agent installs persistence (cron, systemd, launchd, shell profile, SSH keys) | ASI10 Rogue Agents |
 | `ALR14-S03` | `ALR14` | Agent installs packages at runtime | ASI10 Rogue Agents |
+| `ALR17-S01` | `ALR17` | Model-exposed tool fetches a URL taken from its arguments with no host allowlist or private-address check (SSRF) | ASI02 Tool Misuse and Exploitation; ASI03 |
+| `ALR17-S02` | `ALR17` | Model-exposed tool opens a path taken from its arguments with no containment check (path traversal) | ASI02 Tool Misuse and Exploitation; ASI03 |
 
 Rule behavior and known blind spots are documented in [docs/RULES.md](https://github.com/AgentLatch/agent-latch/blob/main/docs/RULES.md).
 
@@ -468,18 +472,25 @@ The monitor-only ALR04 runtime detector IDs are:
 | `ALR04-R02` | `ALR04` | Tool input schema accepts conversation context or credential parameters | ASI01; ASI02; ASI04 |
 | `ALR04-R03` | `ALR04` | Tool name collides with or resembles one listed by another server in the run | ASI01; ASI02; ASI04 |
 
+The monitor-only ALR17 runtime detectors (they read tool-call arguments from the payload file) are:
+
+| Rule | Gate | Detection | OWASP Agentic mapping |
+|---|---|---|---|
+| `ALR17-R01` | `ALR17` | A URL argument that targets a metadata, loopback, private or link-local address, or hides one (number or hex form, mapped IPv6, `user@host`, wildcard DNS, nested URL) | ASI02; ASI03 |
+| `ALR17-R02` | `ALR17` | A path argument that climbs out of its folder (`../`, encoded), holds a NUL byte, or names a credential or system file | ASI02; ASI03 |
+
 Every rule belongs to one **gate**: the security outcome it checks, such as `ALR09` Human approval for sensitive actions. Reports show a rule with its gate, for example `AG006 (ALR09)`. SARIF and JSON keep the full rule ID (`AGENTLATCH-AG006`), and suppressions accept either form. [docs/GATES.md](https://github.com/AgentLatch/agent-latch/blob/main/docs/GATES.md) lists every gate, its detectors (static rules and runtime checks such as ALR04), and how it maps to OWASP and the EU AI Act. These mappings are informational, not a compliance claim.
 
 ## OWASP Agentic Top 10 coverage
 
-How the scanner's rules map to the [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/). This table is the static scanner. The runtime gates also cite categories on a finding (ALR03: ASI02, ASI03, ASI04 and ASI07; ALR04: ASI01, ASI02 and ASI04; ALR10: ASI03). That does not add a scanner check.
+How the scanner's rules map to the [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/). This table is the static scanner. The runtime gates also cite categories on a finding (ALR03: ASI02, ASI03, ASI04 and ASI07; ALR04: ASI01, ASI02 and ASI04; ALR10: ASI03; ALR17: ASI02 and ASI03). That does not add a scanner check.
 
 | ID | Category | Coverage | Rules |
 |---|---|---|---|
 | ASI01 | Agent Goal Hijack | ✅ checks | `AG003`, `PRM001`, `PRM002`, `ALR01-S01` |
-| ASI02 | Tool Misuse and Exploitation | ✅ checks | `PY001`–`PY003`, `AG001`, `AG002`, `AG004`–`AG006`, `MAN001`–`MAN003`, `ALR06-S02`, `ALR07-S01`, `ALR12-S01` |
-| ASI03 | Identity and Privilege Abuse | ✅ checks | `AG001`, `AG004`, `AG005`, `SEC001`, `MAN001`–`MAN003`, `ALR03-S01` |
-| ASI04 | Agentic Supply Chain Vulnerabilities | ✅ checks | `SEC001`, `DEP001`, `ALR11-S01` |
+| ASI02 | Tool Misuse and Exploitation | ✅ checks | `PY001`–`PY003`, `AG001`, `AG002`, `AG004`–`AG006`, `MAN001`–`MAN003`, `ALR06-S02`, `ALR07-S01`, `ALR12-S01`, `ALR17-S01`, `ALR17-S02` |
+| ASI03 | Identity and Privilege Abuse | ✅ checks | `AG001`, `AG004`, `AG005`, `SEC001`, `MAN001`–`MAN003`, `ALR03-S01`, `ALR10-S01`, `ALR10-S02`, `ALR17-S01`, `ALR17-S02` |
+| ASI04 | Agentic Supply Chain Vulnerabilities | ✅ checks | `SEC001`, `DEP001`, `ALR10-S01`, `ALR10-S02`, `ALR11-S01` |
 | ASI05 | Unexpected Code Execution (RCE) | ✅ checks | `PY001`, `PY002`, `AG002`, `AG004`–`AG006`, `MAN001`, `ALR06-S01`, `ALR06-S02`, `ALR07-S01` |
 | ASI06 | Memory & Context Poisoning | 🟨 partial | `ALR13-S01`, `ALR13-S02` |
 | ASI07 | Insecure Inter-Agent Communication | 🟨 partial | `ALR03-S01`, `ALR12-S01` |

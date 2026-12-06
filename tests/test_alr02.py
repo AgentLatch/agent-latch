@@ -549,9 +549,13 @@ def test_tool_drift_demo_shows_every_outcome(tmp_path: Path) -> None:
     out = io.StringIO()
     run_demo(tmp_path / "demo", out=out, scenario="tool-drift")
     text = out.getvalue()
+    # Every one of the eight imported runs prints the gate coverage summary.
+    assert text.count("agent-latch-runtime: gate coverage:") == 8
     sections = {}
     current = ""
     for line in text.splitlines():
+        if line.startswith("agent-latch-runtime: gate coverage:"):
+            continue
         if line.startswith("  ") and not line.startswith("    "):
             current = line.strip()
             sections[current] = []

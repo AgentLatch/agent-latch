@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from agent_latch import catalog, cli
 from agent_latch.manifest import ManifestError, scan_manifest
@@ -11,6 +14,11 @@ from agent_latch.owasp import ASI_CATEGORIES, RULE_CATEGORIES, coverage, coverag
 from agent_latch.report import json_report, sarif_report, text_report
 from agent_latch.rules import DependencyAuditError, audit_requirements, scan_project
 from agent_latch.suppress import ConfigError, IgnoreRule, filter_findings, parse_ignore_file
+
+
+def _hidden_id(value: object) -> str:
+    """A test ID that does not repeat the value, so no fake secret lands in .pytest_cache."""
+    return "v" + hashlib.sha256(repr(value).encode()).hexdigest()[:10]
 
 
 def test_detects_dynamic_execution_and_shell_true(tmp_path: Path) -> None:
@@ -766,6 +774,7 @@ def test_every_rule_maps_only_to_known_owasp_categories() -> None:
         "resilience.py",
         "rogue.py",
         "sandbox.py",
+        "scope.py",
     ):
         tree = ast.parse((source_dir / module).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -793,7 +802,7 @@ def test_every_detector_belongs_to_one_gate_within_its_owasp_categories() -> Non
 
     from agent_latch.gates import alr04, alr16
 
-    assert [gate.id for gate in catalog.GATES] == [f"ALR{n:02d}" for n in range(1, 17)]
+    assert [gate.id for gate in catalog.GATES] == [f"ALR{n:02d}" for n in range(1, 18)]
     assert len(catalog.DETECTORS_BY_ID) == len(catalog.DETECTORS)
     for rule_id in RULE_CATEGORIES:
         assert (rule_id in catalog.DETECTORS_BY_ID) != (rule_id in catalog.DIAGNOSTICS), rule_id
@@ -1282,3 +1291,597 @@ def test_action_summary_has_totals_and_escapes_untrusted_text(tmp_path: Path) ->
     # A crafted path may only appear inside an inline code span, which GitHub renders literally.
     assert summary.count("<img") == 1
     assert "`[click](https:/evil.com)<img src=x>.py:1`" in summary
+
+
+# Dummy values are assembled from fragments so no real-looking secret sits in the repo.
+_PREFIXED_SECRET_CASES = [
+    ('OPENAI_API_KEY = "{v}"', "abcdabcdabcdabcdabcd"),
+    ('AWS_SECRET_ACCESS_KEY = "{v}"', "abcdabcdabcdabcdabcd"),
+    ('DB_PASSWORD = "{v}"', "abcdabcdabcdabcd"),
+    ('self.client_secret = "{v}"', "abcdabcdabcdabcd"),
+    ('TOKEN = "{v}"', "gh" + "p_" + "abcd" * 9),
+    ('KEY = "{v}"', "sk" + "-proj-" + "abcdabcdabcdabcdabcd"),
+]
+
+
+@pytest.mark.parametrize(("template", "value"), _PREFIXED_SECRET_CASES, ids=_hidden_id)
+def test_sec001_finds_prefixed_and_token_shaped_secrets(
+    tmp_path: Path, template: str, value: str
+) -> None:
+    (tmp_path / "agent.py").write_text(template.format(v=value) + "\n", encoding="utf-8")
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+    assert len(findings) == 1
+    assert value not in findings[0].evidence + findings[0].message
+
+
+def test_sec001_finds_unquoted_values_only_in_env_files(tmp_path: Path) -> None:
+    value = "abcdabcdabcdabcdabcd"
+    (tmp_path / ".env").write_text(f"OPENAI_API_KEY={value}\n", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text(f"OPENAI_API_KEY={value}\n", encoding="utf-8")
+
+    paths = {f.path for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"}
+
+    assert paths == {".env"}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'OPENAI_API_KEY = os.environ["OPENAI_API_KEY"]',
+        'OPENAI_API_KEY = "your-api-key-here"',
+        'DB_PASSWORD = "changeme123"',
+        'AWS_SECRET_ACCESS_KEY = "<AWS_SECRET_ACCESS_KEY>"',
+        'AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"',
+        'password_field = "abcdabcdabcdabcd"',
+        "See sk-proj-abcdabcdabcdabcdabcd in the docs",
+    ],
+    ids=_hidden_id,
+)
+def test_sec001_ignores_placeholders_references_and_prose(tmp_path: Path, line: str) -> None:
+    (tmp_path / "agent.py").write_text(line + "\n", encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+_CONFIG_SUFFIXES = (".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".properties")
+# Low-entropy synthetic values, split so no credential-shaped line sits in this file.
+_PLAIN_VALUE = "abcd" + "abcd1234"
+
+
+@pytest.mark.parametrize("suffix", _CONFIG_SUFFIXES)
+@pytest.mark.parametrize("key", ["api_key", "password"])
+def test_sec001_finds_unquoted_values_in_config_files(
+    tmp_path: Path, suffix: str, key: str
+) -> None:
+    separator = ": " if suffix in {".yaml", ".yml"} else " = "
+    (tmp_path / f"settings{suffix}").write_text(
+        f"name{separator}billing\n{key}{separator}{_PLAIN_VALUE}\n", encoding="utf-8"
+    )
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+    assert [f.line for f in findings] == [2]
+    assert _PLAIN_VALUE not in findings[0].evidence + findings[0].message
+
+
+@pytest.mark.parametrize("name", ["agent.py", "README.md", "notes.txt"])
+def test_sec001_ignores_unquoted_values_outside_config_files(tmp_path: Path, name: str) -> None:
+    (tmp_path / name).write_text(f"api_key: {_PLAIN_VALUE}\npassword: {_PLAIN_VALUE}\n", "utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "api_key: null",
+        "api_key: ${API_KEY}",
+        "api_key: !ENV API_KEY",
+        "api_key: !vault |",
+        "password: string",
+        "password: required",
+        'api_key: "{{ vault }}"',
+        "password:\n  type: string\n  format: password",
+        "secret_key: # set in production",
+        "api_key: OPENAI_API_KEY",
+        "password: /run/secrets/db_password",
+        "password: &db_password",
+        "existingSecret: billing-db-credentials",
+        "api_key: vault:secret/data/app#api_key",
+    ],
+    ids=_hidden_id,
+)
+def test_sec001_skips_config_references_and_type_words(tmp_path: Path, text: str) -> None:
+    (tmp_path / "values.yaml").write_text(text + "\n", encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+def test_sec001_config_values_allow_list_items_and_inline_comments(tmp_path: Path) -> None:
+    (tmp_path / "values.yaml").write_text(
+        f"providers:\n  - api_key: {_PLAIN_VALUE}\n"
+        f"db:\n  password: {_PLAIN_VALUE}  # rotate monthly\n",
+        encoding="utf-8",
+    )
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+    assert [f.line for f in findings] == [2, 4]
+
+
+# Vendor token shapes, built from fragments (prefix + low-entropy body) so Gitleaks sees none.
+_VENDOR_TOKENS = {
+    "stripe live": "sk_" + "live_" + "abcd1234" * 3,
+    "stripe restricted": "rk_" + "live_" + "abcd1234" * 3,
+    "google": "AI" + "za" + ("abcd1234" * 5)[:35],
+    "hugging face": "hf" + "_" + ("abcd1234" * 4)[:30],
+    "npm": "npm" + "_" + ("abcd1234" * 5)[:36],
+    "sendgrid": "SG" + "." + ("abcd1234" * 3)[:22] + "." + ("abcd1234" * 6)[:43],
+    "twilio": "S" + "K" + "abcd1234" * 4,
+    "gitlab": "glp" + "at-" + ("abcd1234" * 3)[:20],
+}
+
+
+@pytest.mark.parametrize("vendor", sorted(_VENDOR_TOKENS))
+@pytest.mark.parametrize("template", ['VALUE = "{v}"', "value: {v}", 'Client("{v}")'])
+def test_sec001_finds_vendor_token_shapes(tmp_path: Path, vendor: str, template: str) -> None:
+    token = _VENDOR_TOKENS[vendor]
+    (tmp_path / "client.py").write_text(template.format(v=token) + "\n", encoding="utf-8")
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+    assert len(findings) == 1
+    assert token not in findings[0].evidence + findings[0].message
+
+
+@pytest.mark.parametrize("vendor", sorted(_VENDOR_TOKENS))
+def test_sec001_ignores_vendor_tokens_in_prose(tmp_path: Path, vendor: str) -> None:
+    (tmp_path / "README.md").write_text(
+        f"See {_VENDOR_TOKENS[vendor]} in the docs.\n", encoding="utf-8"
+    )
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+@pytest.mark.parametrize("prefix", ["sk_" + "test_", "pk_" + "live_", "pk_" + "test_"], ids=_hidden_id)
+@pytest.mark.parametrize("template", ['stripe_secret_key = "{v}"', "stripe: {v}", 'KEY = "{v}"'])
+def test_sec001_ignores_stripe_test_and_publishable_keys(
+    tmp_path: Path, prefix: str, template: str
+) -> None:
+    value = prefix + "abcd1234" * 3
+    (tmp_path / "pay.py").write_text(template.format(v=value) + "\n", encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+def test_sec001_token_shapes_do_not_match_uuids_or_hashes(tmp_path: Path) -> None:
+    (tmp_path / "ids.py").write_text(
+        'request_id = "123e4567-e89b-12d3-a456-426614174000"\n'
+        f'checksum = "{"abcdef12" * 8}"\n'
+        f'sku = "SKU{"abcd1234" * 4}"\n',
+        encoding="utf-8",
+    )
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["private_key", "passphrase", "auth_key", "pwd", "bearer_token", "signing_key",
+     "encryption_key", "ENCRYPTION_KEY", "signingKey"],
+)
+def test_sec001_finds_more_credential_names(tmp_path: Path, name: str) -> None:
+    (tmp_path / "settings.py").write_text(f'{name} = "{_PLAIN_VALUE}"\n', encoding="utf-8")
+
+    assert len([f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]) == 1
+
+
+@pytest.mark.parametrize("name", ["token", "key", "id", "private_key_path", "keyboard"])
+def test_sec001_ignores_bare_token_key_and_id(tmp_path: Path, name: str) -> None:
+    (tmp_path / "settings.py").write_text(f'{name} = "{_PLAIN_VALUE}"\n', encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+# PEM pieces assembled at run time; the body is a low-entropy placeholder, not key material.
+_DASHES = "-" * 5
+_KEY_BODY = "QUJDRA12" * 8
+
+
+def _pem(label: str, body: str | None = _KEY_BODY) -> str:
+    lines = [f"{_DASHES}BEGIN {label}{_DASHES}"]
+    if body is not None:
+        lines += [body, body[:40]]
+    return "\n".join([*lines, f"{_DASHES}END {label}{_DASHES}", ""])
+
+
+@pytest.mark.parametrize("kind", ["", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED "])
+def test_alr10_s01_finds_private_key_blocks(tmp_path: Path, kind: str) -> None:
+    (tmp_path / "deploy.key").write_text(_pem(f"{kind}PRIVATE KEY"), encoding="utf-8")
+
+    (finding,) = [f for f in scan_project(tmp_path) if f.rule_id == "ALR10-S01"]
+
+    assert (finding.severity, finding.confidence, finding.line) == ("high", "high", 1)
+    assert finding.evidence == "private key block; contents redacted"
+    assert _KEY_BODY[:20] not in finding.message + finding.evidence
+
+
+def test_alr10_s01_finds_pgp_blocks_and_inline_json_keys(tmp_path: Path) -> None:
+    pgp = _pem("PGP PRIVATE KEY BLOCK").replace("\n", "\nVersion: GnuPG v2\n\n", 1)
+    (tmp_path / "signing.asc").write_text(pgp, encoding="utf-8")
+    inline = f"{_DASHES}BEGIN PRIVATE KEY{_DASHES}\\n{_KEY_BODY}\\n{_DASHES}END PRIVATE KEY{_DASHES}"
+    (tmp_path / "sa.json").write_text(
+        '{\n  "type": "service_account",\n  "private_' + f'key": "{inline}\\n"\n}}\n', "utf-8"
+    )
+
+    found = {(f.path, f.line) for f in scan_project(tmp_path) if f.rule_id == "ALR10-S01"}
+
+    assert found == {("signing.asc", 1), ("sa.json", 3)}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _pem("PUBLIC KEY"),
+        _pem("CERTIFICATE"),
+        _pem("RSA PUBLIC KEY"),
+        _pem("RSA PRIVATE KEY", body=None),
+        _pem("RSA PRIVATE KEY", body="..."),
+        _pem("PRIVATE KEY", body="X" * 64),
+        f'PEM = re.compile(r"{_DASHES}BEGIN (RSA )?PRIVATE KEY{_DASHES}")\nprint(PEM)\n',
+        (
+            f'"""Reads a file that starts with {_DASHES}BEGIN PRIVATE KEY{_DASHES}\n'
+            'and returns the parsed key."""\n'
+        ),
+    ],
+    ids=_hidden_id,
+)
+def test_alr10_s01_ignores_public_material_and_bare_markers(tmp_path: Path, text: str) -> None:
+    (tmp_path / "keys.py").write_text(text, encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "ALR10-S01"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgres://billing:" + _PLAIN_VALUE + "@db.internal:5432/billing",
+        "postgresql+psycopg2://app:" + _PLAIN_VALUE + "@db/app",
+        "mongodb+srv://app:" + _PLAIN_VALUE + "@cluster0.internal/app",
+        "redis://:" + _PLAIN_VALUE + "@cache:6379/0",
+        "amqp://worker:" + _PLAIN_VALUE + "@mq.internal:5672/jobs",
+        "https://deploy:" + _PLAIN_VALUE + "@git.internal.corp/team/repo.git",
+        "mysql://api:" + _PLAIN_VALUE + "@mysql:3306/api",
+        "sftp://upload:" + _PLAIN_VALUE + "@files.internal/in",
+    ],
+    ids=_hidden_id,
+)
+def test_alr10_s02_finds_credentials_in_urls(tmp_path: Path, url: str) -> None:
+    (tmp_path / "settings.py").write_text(f'DATABASE_URL = "{url}"\n', encoding="utf-8")
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id.startswith(("ALR10", "AGENTLATCH-SEC"))]
+
+    assert [(f.rule_id, f.severity, f.confidence) for f in findings] == [
+        ("ALR10-S02", "high", "medium")
+    ]
+    assert findings[0].evidence == "credentials embedded in a URL; value redacted"
+    for part in (_PLAIN_VALUE, url.split("@")[1].split("/")[0], url.split("//")[1].split(":")[0]):
+        if part:
+            assert part not in findings[0].message + findings[0].evidence
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgres://user:${DB_PASS}@db:5432/app",
+        "postgres://username:password@localhost:5432/mydb",
+        "postgres://user:pass@host/db",
+        "postgres://app:" + _PLAIN_VALUE + "@example.com/db",
+        "<http://host/path>",
+        "https://ci@github.com/org/repo.git",
+        "redis://:@cache:6379",
+        "redis://:abc@cache:6379",
+        "postgresql://{user}:{password}@{host}/{db}",
+        "postgresql://%s:%s@%s/%s",
+        "amqp://guest:guest@localhost:5672//",
+        "ssh://git@github.com:22/org/repo.git",
+        "http://localhost:8080/api",
+    ],
+    ids=_hidden_id,
+)
+def test_alr10_s02_ignores_references_placeholders_and_plain_urls(tmp_path: Path, url: str) -> None:
+    (tmp_path / "settings.py").write_text(f'URL = "{url}"\n', encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "ALR10-S02"]
+
+
+@pytest.mark.parametrize("name", ["tests/fixtures/keys.py", "test_keys.py", "web/keys.spec.ts"])
+def test_new_alr10_findings_are_low_in_test_files(tmp_path: Path, name: str) -> None:
+    target = tmp_path / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        _pem("RSA PRIVATE KEY")
+        + f'URL = "postgres://app:{_PLAIN_VALUE}@db/app"\n'
+        + f"api_key: {_VENDOR_TOKENS['gitlab']}\n",
+        encoding="utf-8",
+    )
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id.startswith(("ALR10", "AGENTLATCH-SEC"))]
+
+    assert {f.rule_id for f in findings} == {"ALR10-S01", "ALR10-S02", "AGENTLATCH-SEC001"}
+    assert {(f.severity, f.confidence) for f in findings} == {("low", "low")}
+
+
+# Cases found by the independent review of the ALR10 change, kept so they cannot come back.
+# Each entry is (file name, file text, the ALR10/SEC001 rule IDs expected, one per finding).
+_GITLAB = _VENDOR_TOKENS["gitlab"]
+_LONG_BODY = "QUJDRA12" * 40
+_REVIEW_CASES = [
+    # Missed secrets.
+    ("db.py", f'URL = "postgres://app:{_PLAIN_VALUE}@host/db"\n', ["ALR10-S02"]),
+    ("deps.txt", f"git+https://deploy:{_PLAIN_VALUE}@git.internal/team/repo.git\n", ["ALR10-S02"]),
+    ("settings.yaml", f"password: &pw {_PLAIN_VALUE}\n", ["AGENTLATCH-SEC001"]),
+    ("settings.yaml", f"password: !!str {_PLAIN_VALUE}\n", ["AGENTLATCH-SEC001"]),
+    ("client.py", f'HEADERS = {{"Authorization": "Bearer {_GITLAB}"}}\n', ["AGENTLATCH-SEC001"]),
+    ("client.js", f"const token = `{_GITLAB}`;\n", ["AGENTLATCH-SEC001"]),
+    ("long.pem", _pem("PRIVATE KEY", body=_LONG_BODY), ["ALR10-S01"]),
+    (
+        "flat.txt",
+        f"{_DASHES}BEGIN PRIVATE KEY{_DASHES} {_KEY_BODY} {_DASHES}END PRIVATE KEY{_DASHES}\n",
+        ["ALR10-S01"],
+    ),
+    (
+        "key.js",
+        (
+            f'const key = "{_DASHES}BEGIN PRIVATE KEY{_DASHES}\\n" +\n'
+            f'  "{_KEY_BODY}\\n" +\n  "{_DASHES}END PRIVATE KEY{_DASHES}";\n'
+        ),
+        ["ALR10-S01"],
+    ),
+    # One finding per secret: a key under a credential name is S01 only, and a key next to a
+    # URL on the same line gives one finding for each.
+    (
+        ".env",
+        (
+            f'PRIVATE_KEY="{_DASHES}BEGIN PRIVATE KEY{_DASHES}\\n{_KEY_BODY}\\n'
+            f'{_DASHES}END PRIVATE KEY{_DASHES}"\n'
+        ),
+        ["ALR10-S01"],
+    ),
+    (
+        "conf.json",
+        f'{{"api_key": "{_PLAIN_VALUE}", "url": "postgres://app:{_PLAIN_VALUE}@db/app"}}\n',
+        ["AGENTLATCH-SEC001", "ALR10-S02"],
+    ),
+    # Names and references, not values.
+    ("app.py", 'PRIVATE_KEY = "/etc/keys/app.pem"\n', []),
+    ("app.py", 'signing_key = "keys/signing.pem"\n', []),
+    ("settings.yaml", "password: *db_password\n", []),
+    ("app.py", 'AUTH_TOKEN_HEADER = "X-Auth-Token"\n', []),
+    ("app.py", 'api_key = "openai-api-key"\n', []),
+    ("app.py", 'password = "settings.database.password"\n', []),
+    ("app.py", 'api_key = "OPENAI_API_KEY"\n', []),
+    ("app.py", 'password_scheme = "pbkdf2_sha256"\n', []),
+    # Well-known local development defaults.
+    ("docker-compose.yml", "environment:\n  POSTGRES_PASSWORD: postgres\n", []),
+    ("server.properties", "keystore_password=changeit\n", []),
+    # Documentation.
+    ("README.md", "Connect with `mysql://root:p4ssw0rd@db.example.com/app`.\n", []),
+    ("README.md", f"Tokens look like: {_GITLAB} and are sent on every request.\n", []),
+]
+
+
+# Cases from the code review on the pull request.
+_MIXED = "Abcd" + "1234" + "Abcd" + "1234"
+_INLINE_KEY = f"{_DASHES}BEGIN PRIVATE KEY{_DASHES}\\n{_KEY_BODY}\\n{_DASHES}END PRIVATE KEY{_DASHES}\\n"
+_REVIEW_CASES += [
+    # A password is not a label because its letters spell the key's name.
+    ("app.py", 'password = "Pass' + 'word' + '1111!"\n', ["AGENTLATCH-SEC001"]),
+    ("app.py", 'ANONYMOUS_AUTH_KEY = "__anonymous__"\n', []),
+    # Punctuation alone does not make a value a reference.
+    ("app.py", 'password = "Summer.Breeze.Rain"\n', ["AGENTLATCH-SEC001"]),
+    ("app.py", 'password = "Blue/Green/Sky"\n', ["AGENTLATCH-SEC001"]),
+    ("app.py", f'AWS_SECRET_ACCESS_KEY = "/{_MIXED}{_MIXED}"\n', ["AGENTLATCH-SEC001"]),
+    # Real references still are.
+    ("app.py", 'PRIVATE_KEY = "/run/secrets/app_key"\n', []),
+    ("app.py", 'password = "blue/green/sky"\n', ["AGENTLATCH-SEC001"]),
+    ("app.py", 'password_file = "config/creds/db.txt"\n', []),
+    ("app.py", 'password = "config.DB_PASSWORD"\n', []),
+    # A second secret after a key block on the same line is still reported.
+    (
+        "sa.json",
+        f'{{"private_key": "{_INLINE_KEY}", "api_key": "{_PLAIN_VALUE}"}}\n',
+        ["AGENTLATCH-SEC001", "ALR10-S01"],
+    ),
+    # An @ in a query string is not a password.
+    ("app.py", 'U = "https://service.internal:8443?contact=ops@help.internal"\n', []),
+    ("app.py", 'U = "https://service.internal:8443/#frag:x@y.internal"\n', []),
+]
+
+
+@pytest.mark.parametrize(("name", "text", "expected"), _REVIEW_CASES, ids=_hidden_id)
+def test_alr10_review_regressions(
+    tmp_path: Path, name: str, text: str, expected: list[str]
+) -> None:
+    (tmp_path / name).write_text(text, encoding="utf-8")
+
+    findings = [
+        f for f in scan_project(tmp_path) if f.rule_id.startswith(("ALR10", "AGENTLATCH-SEC"))
+    ]
+
+    assert sorted(f.rule_id for f in findings) == sorted(expected)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "line"),
+    [
+        ("settings.py", f'settings["db_password"] = "{_PLAIN_VALUE}"\n', 1),
+        ("boot.py", f"os.environ['OPENAI_API_KEY'] = '{_PLAIN_VALUE}'\n", 1),
+        ("config.php", f"<?php\n$config['api_key'] = '{_PLAIN_VALUE}';\n", 2),
+        ("wp-config.php", f'<?php\ndefine( "SECURE_AUTH_KEY", "{_PLAIN_VALUE}" );\n', 2),
+        ("mail.php", f"define('SMTP_PASSWORD','{_PLAIN_VALUE}');\n", 1),
+        ("config.xml", f"<config>\n  <token>{_GITLAB}</token>\n</config>\n", 2),
+        ("Info.plist", f"<key>Stripe</key>\n<string>{_VENDOR_TOKENS['stripe live']}</string>\n", 2),
+    ],
+    ids=_hidden_id,
+)
+def test_sec001_finds_subscripts_php_constants_and_xml_text(
+    tmp_path: Path, name: str, text: str, line: int
+) -> None:
+    (tmp_path / name).write_text(text, encoding="utf-8")
+
+    findings = [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+    assert [(f.line, f.severity) for f in findings] == [(line, "high")]
+    assert _PLAIN_VALUE not in findings[0].message + findings[0].evidence
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("settings.py", 'settings["password"] = "settings.database.password"\n'),
+        ("settings.py", 'data["password"] = "${DB_PASSWORD}"\n'),
+        ("settings.py", f'if config["password"] == "{_PLAIN_VALUE}":\n    pass\n'),
+        ("forms.py", 'errors = t("password", "required_field")\n'),
+        ("wp-config.php", "define('DB_PASSWORD', getenv('DB_PASSWORD'));\n"),
+        ("wp-config.php", "define('AUTH_KEY', 'put your unique phrase here');\n"),
+        ("strings.xml", '<string name="password_hint">Enter your password</string>\n'),
+        ("NOTES.md", f"> {_GITLAB} is what a GitLab token looks like.\n"),
+    ],
+    ids=_hidden_id,
+)
+def test_sec001_subscript_define_and_xml_skip_names_and_references(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    (tmp_path / name).write_text(text, encoding="utf-8")
+
+    assert not [f for f in scan_project(tmp_path) if f.rule_id == "AGENTLATCH-SEC001"]
+
+
+_LEAK_CASES = {
+    "SEC001": ("config.yaml", "api_key: " + "zqzq" + "wvwv5656", "zqzqwvwv5656"),
+    "SEC001 token": ("ci.yml", "token: " + _VENDOR_TOKENS["gitlab"], _VENDOR_TOKENS["gitlab"]),
+    "ALR10-S01": ("id_rsa", _pem("RSA PRIVATE KEY", body="ZQZQWVWV" * 8), "ZQZQWVWV"),
+    "ALR10-S02": ("db.py", 'URL = "postgres://zqusr:zqzqwvwv77@zqhost.internal/db"\n', "zq"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_LEAK_CASES))
+def test_no_new_alr10_value_reaches_any_report(tmp_path: Path, case: str) -> None:
+    from agent_latch.action_summary import render_summary
+
+    name, text, marker = _LEAK_CASES[case]
+    (tmp_path / name).write_text(text + "\n", encoding="utf-8")
+    findings = [f for f in scan_project(tmp_path) if f.rule_id.startswith(("ALR10", "AGENTLATCH-SEC"))]
+    assert findings, case
+
+    sarif = sarif_report(findings, str(tmp_path))
+    outputs = [
+        text_report(findings, str(tmp_path)),
+        json_report(findings, str(tmp_path)),
+        sarif,
+        render_summary(json.loads(sarif)["runs"][0], "high", "1"),
+    ]
+    for output in outputs:
+        assert marker.lower() not in output.lower(), case
+
+
+def test_new_alr10_rules_scan_folders_named_like_environments(tmp_path: Path) -> None:
+    for folder in ("venv", "config", "tests", "node_modules"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "key.pem").write_text(_pem("PRIVATE KEY"), encoding="utf-8")
+
+    found = {f.path for f in scan_project(tmp_path) if f.rule_id == "ALR10-S01"}
+
+    assert found == {f"{folder}/key.pem" for folder in ("venv", "config", "tests", "node_modules")}
+
+
+def test_new_alr10_findings_need_project_ignores_to_be_suppressed(tmp_path: Path, capsys) -> None:
+    (tmp_path / "a.key").write_text(_pem("PRIVATE KEY"), encoding="utf-8")
+    (tmp_path / "b.py").write_text(
+        f'URL = "postgres://app:{_PLAIN_VALUE}@db/app"  # agent-latch: ignore\n', encoding="utf-8"
+    )
+    (tmp_path / ".agent-latch-ignore").write_text("ALR10-S01 a.key\n", encoding="utf-8")
+    scan = ["scan", str(tmp_path), "--format", "json", "--fail-on", "high"]
+
+    assert cli.main(scan) == 1
+    rules = {item["rule_id"] for item in json.loads(capsys.readouterr().out)["findings"]}
+    assert rules == {"ALR10-S01", "ALR10-S02"}
+
+    assert cli.main([*scan, "--project-ignores"]) == 0
+    assert json.loads(capsys.readouterr().out)["findings"] == []
+
+    operator = tmp_path.parent / f"{tmp_path.name}-operator-ignore"
+    operator.write_text("ALR10-S01 a.key\nALR10-S02 b.py\n", encoding="utf-8")
+    assert cli.main([*scan, "--ignore-file", str(operator)]) == 0
+    capsys.readouterr()
+    assert cli.main([*scan, "--exclude", "a.key", "--exclude", "b.py"]) == 0
+
+
+def test_secret_rules_stay_fast_on_a_hostile_one_megabyte_file(tmp_path: Path) -> None:
+    import time
+
+    chunks = [
+        "api_key: " + "a" * 4000,
+        "-" * 4000,
+        "postgres://" + "a:" * 2000 + "@",
+        "x=" + " " * 4000 + "sk",
+        "a-" * 2000,
+        "password" * 500,
+        ("'" + "SK" + "a" * 40) * 50,
+    ]
+    lines: list[str] = []
+    while sum(len(line) + 1 for line in lines) < 990_000:
+        lines.extend(chunks)
+    (tmp_path / "hostile.yaml").write_text("\n".join(lines)[:999_000], encoding="utf-8")
+
+    started = time.perf_counter()
+    scan_project(tmp_path)
+
+    assert time.perf_counter() - started < 5
+
+
+def test_private_key_marker_followed_by_whitespace_stays_fast(tmp_path: Path) -> None:
+    import time
+
+    marker = f"{_DASHES}BEGIN PRIVATE KEY{_DASHES}"
+    text = marker + " " * 300_000 + "!\n" + (" " * 100_000 + "!\n") * 6
+    (tmp_path / "padded.pem").write_text(text, encoding="utf-8")
+
+    started = time.perf_counter()
+    findings = scan_project(tmp_path)
+
+    assert time.perf_counter() - started < 2
+    assert not [f for f in findings if f.rule_id == "ALR10-S01"]
+
+
+def test_man002_checks_permissions_even_when_capabilities_is_present(tmp_path: Path) -> None:
+    manifest = tmp_path / "agent-manifest.yaml"
+    manifest.write_text(
+        "name: dummy-agent\n"
+        "tools:\n"
+        "  - name: delete_files\n"
+        "    capabilities: [filesystem:write, filesystem:delete]\n"
+        '    permissions: ["*"]\n'
+        "    scopes: [repo:*]\n",
+        encoding="utf-8",
+    )
+
+    findings = scan_manifest(manifest, tmp_path)
+
+    wildcard = next(f for f in findings if f.rule_id == "AGENTLATCH-MAN002")
+    assert wildcard.line == 5
+    assert "permissions: *" in wildcard.evidence and "scopes: repo:*" in wildcard.evidence
+    assert any(f.rule_id == "AGENTLATCH-MAN001" for f in findings)
+
+
+def test_man002_scalar_permissions_next_to_capabilities(tmp_path: Path) -> None:
+    manifest = tmp_path / "agent-manifest.yaml"
+    manifest.write_text(
+        "name: dummy-agent\ntools:\n  - name: t\n    capabilities: [read]\n    permissions: '*'\n",
+        encoding="utf-8",
+    )
+
+    assert any(f.rule_id == "AGENTLATCH-MAN002" for f in scan_manifest(manifest, tmp_path))

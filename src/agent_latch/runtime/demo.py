@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TextIO
 
 from agent_latch.gates import alr02, alr04
-from agent_latch.runtime.importer import RuntimeLogImporter, discover_gates
+from agent_latch.runtime.importer import RuntimeLogImporter, discover_gates_with_status
 from agent_latch.runtime.tool_baseline import approve_candidate, capture_candidate, write_private
 
 DEMO_SERVER = "demo-server"
@@ -29,7 +29,7 @@ FAKE_GITHUB_TOKEN = "ghp_" + "DEMOFAKE" * 3
 # The only files the demo writes; a rerun removes just these, so the demo starts clean.
 DEMO_FILES = (
     "trace.jsonl", "payloads.jsonl", "events.csv", "gate-results.csv", "normalized.jsonl",
-    "proxy.log",
+    "proxy.log", "gate-coverage.json",
 )
 
 
@@ -102,7 +102,7 @@ def run_demo(directory: Path, *, out: TextIO | None = None, scenario: str = "def
     # The proxy's own stderr (startup message, warnings) goes to proxy.log in the demo folder.
     with (directory / "proxy.log").open("w", encoding="utf-8") as log_file:
         asyncio.run(_drive(directory, log_file, scenario))
-    gates = discover_gates()
+    gates, statuses = discover_gates_with_status()
     out.write(f"agent-latch-runtime: demo: importing the logs ({len(gates)} gate(s))\n")
     out.flush()
     RuntimeLogImporter(
@@ -114,6 +114,7 @@ def run_demo(directory: Path, *, out: TextIO | None = None, scenario: str = "def
         normalized_path=directory / "normalized.jsonl",
         summary=out,
         follow=False,
+        gate_statuses=statuses,
     ).run()
     written = [name for name in DEMO_FILES if (directory / name).exists()]
     out.write(f"agent-latch-runtime: demo: files in {directory}: {', '.join(written)}\n")
@@ -144,13 +145,15 @@ def _record_run(directory: Path, tools_mode: str, max_chars: int | None, label: 
         raise RuntimeError(f"run {label} recorded no payloads")
 
 
-def _import_run(directory: Path, baseline: Path | None, label: str) -> list[str]:
+def _import_run(directory: Path, baseline: Path | None, label: str, out: TextIO) -> list[str]:
     alr02.reset_state()
     policy = {"alr02_baseline": str(baseline)} if baseline else {}
+    gates, statuses = discover_gates_with_status(policy)
     RuntimeLogImporter(
-        directory / "trace.jsonl", directory / "gate-results.csv", discover_gates(policy),
+        directory / "trace.jsonl", directory / "gate-results.csv", gates,
         payloads_path=directory / "payloads.jsonl", events_csv=directory / "events.csv",
         normalized_path=directory / "normalized.jsonl", summary=None, follow=False,
+        gate_statuses=statuses, coverage_out=out,
     ).run()
     lines = []
     with (directory / "gate-results.csv").open(encoding="utf-8", newline="") as stream:
@@ -202,7 +205,7 @@ def _run_tool_drift(directory: Path, out: TextIO) -> None:
         out.write("agent-latch-runtime: demo: baseline approved outside the logs; runs:\n")
         for folder, mode, baseline, max_chars in _DRIFT_RUNS:
             _record_run(directory / folder, mode, max_chars, folder)
-            lines = _import_run(directory / folder, baselines.get(baseline or ""), folder)
+            lines = _import_run(directory / folder, baselines.get(baseline or ""), folder, out)
             out.write(f"  {folder}\n")
             out.writelines(f"    {line}\n" for line in lines or ["(no ALR02 or ALR04 records)"])
             out.flush()

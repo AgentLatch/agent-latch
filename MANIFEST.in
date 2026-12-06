@@ -1,3 +1,10 @@
 # The sdist ships the tests, so it must also ship the data they read.
 graft tests/runtime_fixtures
+graft tests/static_fixtures
 include docs/GATES.md
+include docs/report-schema.json
+# The gate plugin tests read the example plugin and its recorded fixture, and share these helpers.
+include tests/conftest.py tests/gate_contract.py
+graft examples/gate-plugin
+prune examples/gate-plugin/src/demo_gate_plugin.egg-info
+global-exclude __pycache__ *.py[cod]

@@ -49,6 +49,7 @@ from agent_latch.runtime.redact import unescape_text
 from agent_latch.runtime.text.engine import digest, safe
 
 GATE_ID = "ALR03"
+GATE_API = 1  # the gate contract version (agent_latch.runtime.gate_api)
 # Every ALR03 check cites its gate's OWASP categories (agent_latch.catalog).
 OWASP = list(gate(GATE_ID).owasp)
 
