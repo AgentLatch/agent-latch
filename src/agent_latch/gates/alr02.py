@@ -65,6 +65,7 @@ from agent_latch.runtime.tool_baseline import (
 )
 
 GATE_ID = "ALR02"
+GATE_API = 1  # the gate contract version (agent_latch.runtime.gate_api)
 # Every ALR02 check cites its gate's OWASP categories (agent_latch.catalog).
 OWASP = list(gate(GATE_ID).owasp)
 

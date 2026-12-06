@@ -60,6 +60,7 @@ from agent_latch.owasp import category_entries
 from agent_latch.runtime.redact import mask_secrets
 
 GATE_ID = "ALR04"
+GATE_API = 1  # the gate contract version (agent_latch.runtime.gate_api)
 OWASP = list(gate(GATE_ID).owasp)
 
 # --- limits ---------------------------------------------------------------------------------

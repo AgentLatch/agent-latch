@@ -193,7 +193,7 @@ Before a record is written, string values under secret-like keys (`api_key`, `pa
 agent-latch-runtime demo
 ```
 
-This runs a bundled synthetic MCP server behind the proxy, lists its tools, calls five tools (one returns a fake credential, one fails, one returns a prompt-injection payload that ALR05 flags, and one returns ordinary cooking steps that correctly raise no finding), gets a prompt, then imports the logs and prints one line per event. Everything stays on your machine. The files land in `runtime-logs/demo/` and are replaced on each run: `trace.jsonl`, `payloads.jsonl`, `events.csv`, `normalized.jsonl`, `gate-results.csv`, `gate-results.sarif` and `proxy.log` (the proxy's own messages). Run `agent-latch --runtime-result runtime-logs/demo/gate-results.csv` afterwards to see the findings report.
+This runs a bundled synthetic MCP server behind the proxy, lists its tools, calls five tools (one returns a fake credential, one fails, one returns a prompt-injection payload that ALR05 flags, and one returns ordinary cooking steps that correctly raise no finding), gets a prompt, then imports the logs and prints one line per event. Everything stays on your machine. The files land in `runtime-logs/demo/` and are replaced on each run: `trace.jsonl`, `payloads.jsonl`, `events.csv`, `normalized.jsonl`, `gate-results.csv`, `gate-results.sarif`, `gate-coverage.json` (which gates ran) and `proxy.log` (the proxy's own messages). Run `agent-latch --runtime-result runtime-logs/demo/gate-results.csv` afterwards to see the findings report and the gate coverage. Gates installed as plugins run in the demo too.
 
 `demo --scenario poisoned-output` runs a shorter session aimed at ALR05: one `fetch_page` call whose page hides an instruction in invisible Unicode tag characters and visibly steers the agent toward the sibling `send_email` tool. `ALR05-R02` (hidden content) and `ALR05-R03` (action steering) both fire on that one result.
 
@@ -209,7 +209,8 @@ The `secret-leak` scenario shows the ALR10 checks instead: the client calls `sea
 
 1. **Normalizes** it: the trace record and its payload record are joined into one event (below).
 2. **Shows** it: one line on stderr, one row in `events.csv`, and the full event (arguments, payload and response) in `normalized.jsonl`.
-3. **Runs every installed gate** in turn on that event and appends one row per gate result to `gate-results.csv`. ALR03, ALR04, ALR05, ALR10, ALR16 and ALR17 ship with the package, so this file is created. They record findings and do not block or change the call.
+3. **Runs every installed gate** in turn on that event and appends one row per gate result to `gate-results.csv`. ALR02, ALR03, ALR04, ALR05, ALR10, ALR16 and ALR17 ship with the package, so this file is created; gates installed as plugins run after them (see [gate plugins](gate-plugins.md)). They record findings and do not block or change the call.
+4. **Records the gate coverage**: which gates ran, and why any did not, in `gate-coverage.json` beside `gate-results.csv` and as a summary on stderr (`gate coverage: all 7 gates ran (...)`). It is also in `agent-latch --runtime-result` and in the SARIF. Coverage never changes findings or exit codes.
 
 `--dir` names the run folder: the importer reads `trace.jsonl` and `payloads.jsonl` there and writes its outputs beside them. The proxy creates one folder per run (see [Default recording](#default-recording)) and prints it, so copy that path. Without `--dir` the importer reads `./runtime-logs/`, where `demo` and older setups write.
 
@@ -223,7 +224,7 @@ agent-latch-runtime import-logs --dir ~/agent-latch/runtime-logs/github/20261122
 
 For a full live run with a real CrewAI agent and this repo's MCP gateway, follow [Part 4 of the gateway setup guide](../mcp-server/SETUP.md#part-4-watch-a-live-agent-run-with-agentlatch).
 
-`--dir DIR` uses another folder. `--trace`, `--payloads`, `--events-csv` and `--output-csv` set single files. When `--trace` is given, payloads are read only if `--payloads` is given too; without them, gates see `payload: null` and only the trace `metadata`. `--normalized-out FILE` moves the full normalized events elsewhere. `--database FILE` also stores each event in a local SQLite file (below); it is off unless you set it. `--once` processes what the files hold now and exits. `--quiet` turns off the per-event lines. `--run-id` overrides the run id.
+`--dir DIR` uses another folder. `--trace`, `--payloads`, `--events-csv` and `--output-csv` set single files. When `--trace` is given, payloads are read only if `--payloads` is given too; without them, gates see `payload: null` and only the trace `metadata`. `--normalized-out FILE` moves the full normalized events elsewhere. `--database FILE` also stores each event in a local SQLite file (below); it is off unless you set it. `--once` processes what the files hold now and exits. `--quiet` turns off the per-event lines (the coverage summary is still printed). `--run-id` overrides the run id. `--no-plugin-gates` runs the built-in gates only: no gate plugin is imported, and each installed one is recorded as `disabled by operator`.
 
 **events.csv.** One row per event: `run_id`, `order`, `timestamp`, `session_id`, `request_id`, `server`, `method`, `stage`, `name`, `outcome` (`ok`, `error result`, `error (Type)`, or empty for requests), `duration_ms`, `output_bytes`, `has_payload` and the trace's redacted `excerpt`. Argument values are never in it. Cells that a spreadsheet would run as a formula (starting with `=`, `+`, `-` or `@`) get a leading `'`.
 
@@ -253,7 +254,7 @@ allowed_secret_tools:
 agent-latch-runtime import-logs --policy ./policy.yaml
 ```
 
-A top-level key that no installed gate reads (a typo such as `allowed_secret_tool`) prints `warning: policy key '...' is not read by any gate (typo?)` on stderr; the run continues. Each gate lists the keys it reads in its `POLICY_KEYS`, and the warning is built from those lists, so a new gate extends it automatically.
+A top-level key that no installed gate reads (a typo such as `allowed_secret_tool`) prints `warning: policy key '...' is not read by any gate (typo?)` on stderr; the run continues. Each gate lists the keys it reads in its `POLICY_KEYS`, and the warning is built from those lists, so a new gate extends it automatically, plugin gates included. A key read by a `pro` catalog gate that is not installed prints `warning: policy key '...' belongs to ALRnn, which is not installed` instead.
 
 ### Store events in SQLite
 
@@ -323,7 +324,7 @@ Detection is not prevention. An agent that runs as the same operating-system use
 
 A trace record waits for its payload record (matched on session, request, server, method, stage and name). In follow mode it moves on without it after 2 seconds. With `--once`, unmatched records go on without a payload at the end.
 
-**Gates.** The importer discovers Python modules in `agent_latch.gates` in module-name order. A module exports a unique string `GATE_ID` and `evaluate(event)`, which returns `{"findings": [...]}`. Each gate gets its own copy of the event.
+**Gates.** The importer loads the built-in modules in `agent_latch.gates` in module-name order, then the gate plugins installed in the same Python environment (entry-point group `agent_latch.gates`) in entry-point-name order. A gate exports a unique string `GATE_ID`, `GATE_API = 1`, `POLICY_KEYS` and `evaluate(event, policy=None)`, which returns `{"findings": [...]}`. Each gate gets its own copy of the event. `agent-latch-runtime gates` lists them with their state and never runs one. A plugin that cannot load, declares another `GATE_API`, says it is unavailable (`availability()`), or stops itself (`GateDisabled`) is skipped and shown in the coverage with its reason; two gates with one `GATE_ID` make `import-logs` exit `2` before it writes anything. See [gate-plugins.md](gate-plugins.md) for the contract, the trust model and the example plugin.
 
 **ALR02 (preview).** Tool definition integrity. For each *complete* `tools/list` response it fingerprints every tool (SHA-256 over canonical JSON of the server label, tool name, title, description, input and output schema, annotations and `_meta`; key order never matters) and compares the set with a baseline **you approved**. It reports `ALR02-001` (a tool's definition changed, high), `ALR02-002` (a tool was added, medium) and `ALR02-003` (an approved tool is gone, medium). A finding holds the server label, the tool name, the change type and the two hashes, never description or schema text. A matching list writes `ALR02-099` with the counts and says only that the definitions did not change; it does not show that a tool behaves as advertised. ALR04 still reads the content of every definition on its own, so a definition that matches its baseline can still be flagged there.
 

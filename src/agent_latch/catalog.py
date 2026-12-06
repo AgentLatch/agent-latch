@@ -47,6 +47,15 @@ class Gate:
     owasp: tuple[str, ...]
     eu_ai_act: tuple[str, ...]
     detectors: tuple[DetectorSpec, ...]
+    # "free" ships in this package; "pro" is a gate installed as a plugin package. A pro gate with
+    # no plugin installed shows as "not installed" in the runtime gate coverage. All are free today.
+    tier: str = "free"
+    # Top-level operator policy keys (import-logs --policy) the gate's runtime module reads. Equal
+    # to the module's POLICY_KEYS (tested); empty for gates without a runtime module.
+    policy_keys: tuple[str, ...] = ()
+
+
+TIERS = ("free", "pro")
 
 
 @dataclass(frozen=True)
@@ -118,6 +127,7 @@ GATES: tuple[Gate, ...] = (
             ("ALR02-003", "runtime",
              "A tool removed since approval means the surface no longer matches what was reviewed"),
         ),
+        policy_keys=("suppressions", "alr02_baseline", "alr02_project_root"),
     ),
     Gate(
         "ALR03",
@@ -138,6 +148,7 @@ GATES: tuple[Gate, ...] = (
             ("ALR03-003", "runtime",
              "A look-alike server name (typosquat or homoglyph) impersonates a trusted endpoint"),
         ),
+        policy_keys=("suppressions",),
     ),
     Gate(
         "ALR04",
@@ -146,6 +157,7 @@ GATES: tuple[Gate, ...] = (
         ("ASI01", "ASI02", "ASI04"),
         ("Art. 15",),
         detectors=_ALR04_RUNTIME,
+        policy_keys=(),
     ),
     Gate(
         "ALR05",
@@ -164,6 +176,7 @@ GATES: tuple[Gate, ...] = (
             ("ALR05-R03", "runtime",
              "Output that names the next tool, destination or URL steers the agent's next step"),
         ),
+        policy_keys=("suppressions",),
     ),
     Gate(
         "ALR06",
@@ -248,6 +261,7 @@ GATES: tuple[Gate, ...] = (
             ("ALR10-R02", "runtime",
              "A credential in tool output lands in the model's context and transcripts"),
         ),
+        policy_keys=("allowed_secret_tools",),
     ),
     Gate(
         "ALR11",
@@ -338,6 +352,7 @@ GATES: tuple[Gate, ...] = (
              ("The install arrives through a pipe-to-shell, chained command or "
               "write-then-run sequence")),
         ),
+        policy_keys=("suppressions", "gates", "packages", "indexes", "mode"),
     ),
     Gate(
         "ALR17",
@@ -359,6 +374,7 @@ GATES: tuple[Gate, ...] = (
              ("A tool call whose path argument climbs out of its folder or names a credential "
               "file reads or writes what the tool was never meant to serve")),
         ),
+        policy_keys=("allowed_internal_hosts",),
     ),
 )
 
@@ -476,17 +492,20 @@ def render_markdown() -> str:
         ("- `partial` means the gate has some checks, not that the outcome is fully verified."
         " `no checks yet` means AgentLatch has no detector for it. A gate without findings is not"
         " a guarantee."),
+        ("- Tier `free` ships in this package. A `pro` gate is installed as a separate plugin"
+        " package (entry-point group `agent_latch.gates`, see [gate-plugins.md](gate-plugins.md))."
+        " Every gate is `free` today."),
         "",
         "## Gates and frameworks",
         "",
-        "| Gate | Name | Outcome | Detectors | OWASP Agentic | EU AI Act | Status |",
-        "|---|---|---|---|---|---|---|",
+        "| Gate | Name | Outcome | Detectors | OWASP Agentic | EU AI Act | Status | Tier |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for item in GATES:
         detectors = ", ".join(f"`{short_id(d.id)}`" for d in detectors_for(item.id)) or "none"
         lines.append(
             f"| `{item.id}` | {item.name} | {item.outcome} | {detectors} | {_codes(item.owasp)}"
-            f" | {', '.join(item.eu_ai_act)} | {gate_status(item.id)} |"
+            f" | {', '.join(item.eu_ai_act)} | {gate_status(item.id)} | {item.tier} |"
         )
     lines += [
         "",

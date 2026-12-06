@@ -38,6 +38,7 @@ from typing import Any
 from agent_latch.runtime.redact import MASK, mask_secrets, safe_segment, value_kind
 
 GATE_ID = "ALR10"
+GATE_API = 1  # the gate contract version (agent_latch.runtime.gate_api)
 # This check is about credentials crossing an identity boundary: ASI03, a subset of the gate's
 # categories (agent_latch.catalog lists ASI03 and ASI04 for ALR10).
 OWASP = ["ASI03"]
