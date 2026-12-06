@@ -92,7 +92,8 @@ from agent_latch.runtime.normalizer import (
     run_id_for,
     trace_key,
 )
-from agent_latch.runtime.redact import mask_secrets, safe_text
+from agent_latch.runtime.redact import mask_secrets as _redact_text
+from agent_latch.runtime.redact import safe_text
 from agent_latch.runtime.store_check import STORE_ORDER, UNSEALED_GATE_ID, unsealed_result
 from agent_latch.runtime.trace import summarize_record
 
@@ -221,7 +222,7 @@ def _plugin_entry_points() -> list[EntryPoint]:
 def _plain(text: str, limit: int = _DETAIL_CHARS) -> str:
     """Plugin-supplied text made safe to show: first line, secrets masked, controls escaped."""
     first = text.strip().splitlines()[0] if text.strip() else ""
-    return safe_text(mask_secrets(first), limit)
+    return safe_text(_redact_text(first), limit)
 
 
 def _short_error(error: BaseException) -> str:
