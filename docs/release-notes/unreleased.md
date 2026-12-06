@@ -10,6 +10,11 @@ Changes since v0.6.0. These move into the next release's notes when it is tagged
   - `ALR17-R01` (runtime): a tool-call URL that targets a metadata, loopback, private or link-local address, or hides one (number or hex form, mapped IPv6, `user@host`, wildcard DNS, nested URL, `file://`, `gopher://`).
   - `ALR17-R02` (runtime): a tool-call path that climbs out of its folder (`../`, encoded), holds a NUL byte, or names a credential or system file.
   - Policy key `allowed_internal_hosts` records an expected internal host as `PASS`. Evidence holds signals, field pointers and hashes, never the URL or path. The gate does not resolve host names, so DNS rebinding is not seen.
+- **ALR10 static secret detectors** (ASI03, ASI04):
+  - `ALR10-S01`: a private-key block (PEM or PGP) with a body. High severity, high confidence. Public keys, certificates and a bare BEGIN marker are not reported.
+  - `ALR10-S02`: credentials embedded in a URL (`postgres://user:password@host/db` and similar). High severity, medium confidence. Covers `git+https://` and similar VCS forms. Placeholders, templates and documentation URLs are skipped.
+  - Neither reports key material, the URL, host, user or password. Both are low severity in test files.
+- **ALR10 static validation set**: `SEC001`, `ALR10-S01` and `ALR10-S02` are measured on 89 held-out labeled cases. Recall 43/44 (98%), false positives 0/45 (0%); see [RULES.md](../RULES.md#alr10-static-validation) for the known miss and the blind spots. A second, blind set of 96 cases, written without seeing the rules and not used to tune them, measured recall 42/50 (84%, under the 85% target) and false positives 0/46. Three of the gaps it found are now fixed (subscript assignments, PHP `define()`, tokens as XML element text), giving 45/50; that second number is not blind. The misses are listed in RULES.md. The first set was written in the same session as the rules, so it is not independent of them: it guards against regressions and is not evidence of performance on real repositories.
 - **Scan coverage** in every report: files read, folders that could not be listed, files not read by reason, Python and YAML files that did not parse, and installed environments skipped. Text and terminal output, JSON `scan_coverage`, SARIF `scanCoverage`. It never changes findings or exit codes.
 - **Finding verdicts**: each finding has a `verdict` (`strong`, `probable`, `needs_review`) derived from its confidence. In text, JSON and SARIF.
 - **JSON report schema**: reports carry `report_schema` (`agentlatch.report/1`); the schema is `docs/report-schema.json`.
@@ -21,10 +26,14 @@ Changes since v0.6.0. These move into the next release's notes when it is tagged
 - The demo project now also shows `ALR17-S02`.
 - The scan reports a folder it cannot list as a coverage gap (`unreadable_directories`, `complete: false`) instead of dropping it silently.
 - `SEC001` now finds prefixed credential names (`OPENAI_API_KEY`, `AWS_SECRET_ACCESS_KEY`, `DB_PASSWORD`), token-shaped values under any name, and unquoted values in `.env` files (issue #115).
+- `SEC001` now also reads subscript assignments (`app.config["SECRET_KEY"] = "..."`), PHP `define('DB_PASSWORD', '...')` and token shapes as XML element text.
+- `SEC001` now also reads unquoted values in config files (`.yaml`, `.yml`, `.toml`, `.ini`, `.cfg`, `.conf`, `.properties`), more vendor token shapes (Stripe live, Google, Hugging Face, npm, SendGrid, Twilio, GitLab) and more credential names (`private_key`, `passphrase`, `auth_key`, `pwd`, `bearer_token`, `signing_key`, `encryption_key`). Stripe test and publishable keys are not reported. Values that name a secret instead of holding it (paths, key file names, header names, environment variable names, dotted names, hash schemes) and local development defaults such as `POSTGRES_PASSWORD: postgres` are skipped, and each secret on a line is reported once.
 - `MAN001` and `MAN002` now check `capabilities`, `permissions` and `scopes` together. A wildcard in `permissions` is no longer hidden by a `capabilities` list on the same tool (issue #116).
 
 ## Upgrade notes
 
 - JSON reports gain the top-level fields `report_schema` and `scan_coverage`, and each finding gains `verdict`. Existing fields are unchanged.
 - A newer AgentLatch can report `ALR17-S01` or `ALR17-S02` (medium or high) on a project that had no such findings before. Review them and record accepted ones in `.agent-latch-ignore`.
-- `SEC001` can report credentials it missed before (prefixed names, token-shaped values, unquoted `.env` values). Review them and record accepted ones in `.agent-latch-ignore`.
+- `SEC001` can report credentials it missed before (prefixed names, token-shaped values, unquoted `.env` and config values, new credential names). Review them and record accepted ones in `.agent-latch-ignore`.
+- **Existing users may see new findings.** `ALR10-S01` and `ALR10-S02` are new rules at high severity, so a pipeline with `--fail-on high` can start failing on a project that passed before. Review each one: rotate a real key or password, then remove it from the project. Record a fake or accepted one in `.agent-latch-ignore` (applied with `--project-ignores`) or an operator `--ignore-file`.
+- A clean ALR10 scan is not a guarantee. Entropy-only secrets, encoded or split secrets, secrets built at runtime and git history are not covered.

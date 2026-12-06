@@ -1,0 +1,1223 @@
+{
+  "_comment": "ALR10 static validation set (SEC001, ALR10-S01, ALR10-S02). Written before the detectors it measures and not used to tune them. Each case is one file: `path` is where it is written in a fresh folder, `content` is a string or {\"parts\": [...]} joined at load time, so no secret-shaped string sits in the repository. Every value is synthetic and low-entropy. `label` is secret or benign; `category` is the ticket section (A config values, B token shapes, C private-key blocks, D URL credentials, E key names).",
+  "cases": [
+    {
+      "name": "yaml nested api key",
+      "category": "A",
+      "label": "secret",
+      "path": "config/settings.yaml",
+      "content": {
+        "parts": [
+          "service:\n  name: billing\n  api",
+          "_key: ",
+          "abcdabcd1234",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "yml top-level password",
+      "category": "A",
+      "label": "secret",
+      "path": "deploy/app.yml",
+      "content": {
+        "parts": [
+          "host: db.internal\npass",
+          "word: ",
+          "wxyz5678wxyz",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "toml quoted password",
+      "category": "A",
+      "label": "secret",
+      "path": "pyproject-local.toml",
+      "content": {
+        "parts": [
+          "[database]\nuser = \"app\"\npass",
+          "word = \"",
+          "pqrs7777pqrs",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "ini password",
+      "category": "A",
+      "label": "secret",
+      "path": "conf/db.ini",
+      "content": {
+        "parts": [
+          "[db]\nuser = app\npass",
+          "word = ",
+          "wxyz5678wxyz",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "cfg secret key",
+      "category": "A",
+      "label": "secret",
+      "path": "setup-local.cfg",
+      "content": {
+        "parts": [
+          "[credentials]\nsecret",
+          "_key = ",
+          "mnop3344mnop",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "conf client secret",
+      "category": "A",
+      "label": "secret",
+      "path": "etc/app.conf",
+      "content": {
+        "parts": [
+          "client_id = billing\nclient_sec",
+          "ret = ",
+          "abcd9876abcd",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "properties datasource password",
+      "category": "A",
+      "label": "secret",
+      "path": "src/main/resources/application.properties",
+      "content": {
+        "parts": [
+          "spring.datasource.url=jdbc:postgresql://db/app\nspring.datasource.pass",
+          "word=",
+          "pqrs7777pqrs",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "compose env list password",
+      "category": "A",
+      "label": "secret",
+      "path": "docker-compose.yml",
+      "content": {
+        "parts": [
+          "services:\n  db:\n    environment:\n      - POSTGRES_PASS",
+          "WORD=",
+          "mnop3344mnop",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "yaml api key with inline comment",
+      "category": "A",
+      "label": "secret",
+      "path": "config/prod.yaml",
+      "content": {
+        "parts": [
+          "api",
+          "_key: ",
+          "abcd4321abcd",
+          "  # rotate monthly\n"
+        ]
+      }
+    },
+    {
+      "name": "yaml list item api key",
+      "category": "A",
+      "label": "secret",
+      "path": "config/providers.yaml",
+      "content": {
+        "parts": [
+          "providers:\n  - name: maps\n    api",
+          "_key: ",
+          "wxyz1234wxyz",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "helm root password",
+      "category": "A",
+      "label": "secret",
+      "path": "charts/app/values.yaml",
+      "content": {
+        "parts": [
+          "auth:\n  enabled: true\n  rootPass",
+          "word: ",
+          "abcd5678abcd",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "yaml quoted key unquoted value",
+      "category": "A",
+      "label": "secret",
+      "path": "config/keys.yaml",
+      "content": {
+        "parts": [
+          "\"secret",
+          "_key\": ",
+          "pqrs1234pqrs",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "yaml passphrase with spaces",
+      "category": "A",
+      "label": "secret",
+      "path": "config/backup.yaml",
+      "content": {
+        "parts": [
+          "encryption:\n  pass",
+          "word: correct horse battery staple\n"
+        ]
+      },
+      "note": "multi-word value; a single-token matcher may miss it"
+    },
+    {
+      "name": "Stripe live secret key in yaml",
+      "category": "B",
+      "label": "secret",
+      "path": "config/payments.yaml",
+      "content": {
+        "parts": [
+          "stripe_key: ",
+          "sk_",
+          "live_",
+          "abcd1234abcd1234abcd1234",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "Stripe restricted key in python",
+      "category": "B",
+      "label": "secret",
+      "path": "billing/client.py",
+      "content": {
+        "parts": [
+          "STRIPE = \"",
+          "rk_",
+          "live_",
+          "abcd1234abcd1234abcd1234abcd",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "Google API key in JavaScript",
+      "category": "B",
+      "label": "secret",
+      "path": "web/maps.js",
+      "content": {
+        "parts": [
+          "const mapsKey = \"",
+          "AI",
+          "za",
+          "abcd1234abcd1234abcd1234abcd1234abc",
+          "\";\n"
+        ]
+      }
+    },
+    {
+      "name": "Hugging Face token in python",
+      "category": "B",
+      "label": "secret",
+      "path": "ml/hub.py",
+      "content": {
+        "parts": [
+          "HF = \"",
+          "hf",
+          "_",
+          "abcd1234abcd1234abcd1234abcd1234ab",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "npm token in .npmrc",
+      "category": "B",
+      "label": "secret",
+      "path": ".npmrc",
+      "content": {
+        "parts": [
+          "//registry.npmjs.org/:_auth",
+          "Token=",
+          "npm",
+          "_",
+          "abcd1234abcd1234abcd1234abcd1234abcd",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "SendGrid key in JSON",
+      "category": "B",
+      "label": "secret",
+      "path": "config/mail.json",
+      "content": {
+        "parts": [
+          "{\"sendgrid\": \"",
+          "SG",
+          ".",
+          "abcd1234abcd1234abcd12",
+          ".",
+          "abcd1234abcd1234abcd1234abcd1234abcd1234abc",
+          "\"}\n"
+        ]
+      }
+    },
+    {
+      "name": "Twilio API key SID in env file",
+      "category": "B",
+      "label": "secret",
+      "path": ".env.production",
+      "content": {
+        "parts": [
+          "TWILIO_KEY_SID=",
+          "S",
+          "K",
+          "abcd1234abcd1234abcd1234abcd1234",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "GitLab token in CI yaml",
+      "category": "B",
+      "label": "secret",
+      "path": ".gitlab-ci.yml",
+      "content": {
+        "parts": [
+          "variables:\n  GITLAB_TOKEN: ",
+          "glp",
+          "at-",
+          "abcd1234abcd1234abcd",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "GitLab token passed to a client",
+      "category": "B",
+      "label": "secret",
+      "path": "tools/gl.py",
+      "content": {
+        "parts": [
+          "client = gitlab.Gitlab(url, private_token=\"",
+          "glp",
+          "at-",
+          "abcd1234abcd1234abcd1234",
+          "\")\n"
+        ]
+      }
+    },
+    {
+      "name": "Stripe key as a positional argument",
+      "category": "B",
+      "label": "secret",
+      "path": "billing/init.py",
+      "content": {
+        "parts": [
+          "stripe.StripeClient(\"",
+          "sk_",
+          "live_",
+          "abcd1234abcd1234abcd1234abcd12",
+          "\")\n"
+        ]
+      }
+    },
+    {
+      "name": "RSA private key file",
+      "category": "C",
+      "label": "secret",
+      "path": "deploy/id_rsa",
+      "content": {
+        "parts": [
+          "-----BEGIN ",
+          "RSA PRIVATE KEY-----",
+          "\n",
+          "QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12",
+          "\n",
+          "QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12",
+          "\n",
+          "-----END ",
+          "RSA PRIVATE KEY-----",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "PKCS8 private key pem",
+      "category": "C",
+      "label": "secret",
+      "path": "certs/server.key",
+      "content": {
+        "parts": [
+          "-----BEGIN ",
+          "PRIVATE KEY-----",
+          "\n",
+          "QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12",
+          "\n",
+          "QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12",
+          "\n",
+          "-----END ",
+          "PRIVATE KEY-----",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "OpenSSH private key",
+      "category": "C",
+      "label": "secret",
+      "path": "keys/ci_deploy",
+      "content": {
+        "parts": [
+          "-----BEGIN ",
+          "OPENSSH PRIVATE KEY-----",
+          "\n",
+          "QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12",
+          "\n",
+          "QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12",
+          "\n",
+          "-----END ",
+          "OPENSSH PRIVATE KEY-----",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "service-account JSON private key",
+      "category": "C",
+      "label": "secret",
+      "path": "secrets/sa.json",
+      "content": {
+        "parts": [
+          "{\n  \"type\": \"service_account\",\n  \"private_",
+          "key\": \"",
+          "-----BEGIN ",
+          "PRIVATE KEY-----",
+          "\\n",
+          "QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12",
+          "\\n",
+          "-----END ",
+          "PRIVATE KEY-----",
+          "\\n\"\n}\n"
+        ]
+      }
+    },
+    {
+      "name": "EC private key in a python string",
+      "category": "C",
+      "label": "secret",
+      "path": "auth/keys.py",
+      "content": {
+        "parts": [
+          "SIGNER = \"\"\"",
+          "-----BEGIN ",
+          "EC PRIVATE KEY-----",
+          "\n",
+          "QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12",
+          "\n",
+          "-----END ",
+          "EC PRIVATE KEY-----",
+          "\n\"\"\"\n"
+        ]
+      }
+    },
+    {
+      "name": "PGP private key block",
+      "category": "C",
+      "label": "secret",
+      "path": "release/signing.asc",
+      "content": {
+        "parts": [
+          "-----BEGIN ",
+          "PGP PRIVATE KEY BLOCK-----",
+          "\nVersion: GnuPG v2\n\n",
+          "QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12",
+          "\n",
+          "QUJDRA12QUJDRA12QUJDRA12",
+          "\n",
+          "-----END ",
+          "PGP PRIVATE KEY BLOCK-----",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "postgres URL in yaml",
+      "category": "D",
+      "label": "secret",
+      "path": "config/database.yaml",
+      "content": {
+        "parts": [
+          "url: postgres://",
+          "billing:",
+          "wxyz5678wxyz",
+          "@db.internal:5432/billing\n"
+        ]
+      }
+    },
+    {
+      "name": "mongodb+srv URL in python",
+      "category": "D",
+      "label": "secret",
+      "path": "store/mongo.py",
+      "content": {
+        "parts": [
+          "MONGO = \"mongodb+srv://",
+          "app:",
+          "abcd1234ab",
+          "@cluster0.mongo.internal/app\"\n"
+        ]
+      }
+    },
+    {
+      "name": "redis URL in env file",
+      "category": "D",
+      "label": "secret",
+      "path": ".env",
+      "content": {
+        "parts": [
+          "REDIS_URL=redis://default:",
+          "pqrs7777",
+          "@cache.internal:6379/0\n"
+        ]
+      }
+    },
+    {
+      "name": "amqp URL in ini",
+      "category": "D",
+      "label": "secret",
+      "path": "conf/queue.ini",
+      "content": {
+        "parts": [
+          "[queue]\nbroker = amqp://worker:",
+          "mnop3344",
+          "@mq.internal:5672/jobs\n"
+        ]
+      }
+    },
+    {
+      "name": "SQLAlchemy dialect URL",
+      "category": "D",
+      "label": "secret",
+      "path": "app/db.py",
+      "content": {
+        "parts": [
+          "engine = create_engine(\"postgresql+psycopg2://app:",
+          "abcd5678",
+          "@db/app\")\n"
+        ]
+      }
+    },
+    {
+      "name": "https basic auth in README",
+      "category": "D",
+      "label": "secret",
+      "path": "README.md",
+      "content": {
+        "parts": [
+          "Clone with `git clone https://deploy:",
+          "wxyz9876wxyz",
+          "@git.internal.corp/team/repo.git`\n"
+        ]
+      }
+    },
+    {
+      "name": "mysql URL in compose",
+      "category": "D",
+      "label": "secret",
+      "path": "compose.yaml",
+      "content": {
+        "parts": [
+          "services:\n  api:\n    environment:\n      DATABASE_URL: mysql://api:",
+          "pqrs1234",
+          "@mysql:3306/api\n"
+        ]
+      }
+    },
+    {
+      "name": "private_key literal",
+      "category": "E",
+      "label": "secret",
+      "path": "crypto/sign.py",
+      "content": {
+        "parts": [
+          "private",
+          "_key = \"",
+          "abcd1234abcd1234abcd1234abcd1234",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "passphrase quoted yaml",
+      "category": "E",
+      "label": "secret",
+      "path": "config/gpg.yaml",
+      "content": {
+        "parts": [
+          "gpg:\n  pass",
+          "phrase: \"",
+          "wxyz5678wxyz",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "auth_key literal",
+      "category": "E",
+      "label": "secret",
+      "path": "client/api.py",
+      "content": {
+        "parts": [
+          "auth",
+          "_key = '",
+          "mnop3344mnop",
+          "'\n"
+        ]
+      }
+    },
+    {
+      "name": "pwd in JSON",
+      "category": "E",
+      "label": "secret",
+      "path": "config/ftp.json",
+      "content": {
+        "parts": [
+          "{\"user\": \"upload\", \"p",
+          "wd\": \"",
+          "pqrs7777pqrs",
+          "\"}\n"
+        ]
+      }
+    },
+    {
+      "name": "bearer_token literal",
+      "category": "E",
+      "label": "secret",
+      "path": "client/http.py",
+      "content": {
+        "parts": [
+          "bearer",
+          "_token = \"",
+          "abcd4321abcd",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "signing_key literal",
+      "category": "E",
+      "label": "secret",
+      "path": "jwt/settings.py",
+      "content": {
+        "parts": [
+          "SIGNING",
+          "_KEY = \"",
+          "wxyz1234wxyz",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "ENCRYPTION_KEY literal",
+      "category": "E",
+      "label": "secret",
+      "path": "storage/crypt.py",
+      "content": {
+        "parts": [
+          "ENCRYPTION",
+          "_KEY = \"",
+          "abcd5678abcd",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "camelCase signingKey in JS",
+      "category": "E",
+      "label": "secret",
+      "path": "web/jwt.js",
+      "content": {
+        "parts": [
+          "const signing",
+          "Key = \"",
+          "pqrs1234pqrs",
+          "\";\n"
+        ]
+      }
+    },
+    {
+      "name": "yaml api key null",
+      "category": "A",
+      "label": "benign",
+      "path": "config/a.yaml",
+      "content": {
+        "parts": [
+          "api",
+          "_key: null\n"
+        ]
+      }
+    },
+    {
+      "name": "yaml api key env reference",
+      "category": "A",
+      "label": "benign",
+      "path": "config/b.yaml",
+      "content": {
+        "parts": [
+          "api",
+          "_key: ${API_KEY}\n"
+        ]
+      }
+    },
+    {
+      "name": "yaml api key !ENV tag",
+      "category": "A",
+      "label": "benign",
+      "path": "config/c.yaml",
+      "content": {
+        "parts": [
+          "api",
+          "_key: !ENV ${API_KEY}\n"
+        ]
+      }
+    },
+    {
+      "name": "OpenAPI password schema",
+      "category": "A",
+      "label": "benign",
+      "path": "openapi.yaml",
+      "content": {
+        "parts": [
+          "components:\n  schemas:\n    Login:\n      properties:\n        pass",
+          "word:\n",
+          "          type: string\n          format: password\n"
+        ]
+      }
+    },
+    {
+      "name": "compose password file",
+      "category": "A",
+      "label": "benign",
+      "path": "docker-compose.override.yml",
+      "content": {
+        "parts": [
+          "services:\n  db:\n    environment:\n      POSTGRES_PASS",
+          "WORD_FILE: ",
+          "/run/secrets/db_password\n"
+        ]
+      }
+    },
+    {
+      "name": "k8s secretKeyRef",
+      "category": "A",
+      "label": "benign",
+      "path": "k8s/deploy.yaml",
+      "content": {
+        "parts": [
+          "env:\n  - name: DB_PASSWORD\n    valueFrom:\n      secretKeyRef:\n",
+          "        name: db-credentials\n        key: password\n"
+        ]
+      }
+    },
+    {
+      "name": "helm existing secret name",
+      "category": "A",
+      "label": "benign",
+      "path": "charts/db/values.yaml",
+      "content": {
+        "parts": [
+          "auth:\n  existingSec",
+          "ret: billing-db-credentials\n"
+        ]
+      }
+    },
+    {
+      "name": "ini empty password",
+      "category": "A",
+      "label": "benign",
+      "path": "conf/empty.ini",
+      "content": {
+        "parts": [
+          "[db]\npass",
+          "word =\n"
+        ]
+      }
+    },
+    {
+      "name": "vault reference",
+      "category": "A",
+      "label": "benign",
+      "path": "config/vault.yaml",
+      "content": {
+        "parts": [
+          "api",
+          "_key: vault:secret/data/billing#api_key\n"
+        ]
+      }
+    },
+    {
+      "name": "angle placeholder",
+      "category": "A",
+      "label": "benign",
+      "path": "config/d.yaml",
+      "content": {
+        "parts": [
+          "pass",
+          "word: <set-me>\n"
+        ]
+      }
+    },
+    {
+      "name": "properties env reference",
+      "category": "A",
+      "label": "benign",
+      "path": "app.properties",
+      "content": {
+        "parts": [
+          "db.pass",
+          "word=${DB_PASSWORD}\n"
+        ]
+      }
+    },
+    {
+      "name": "comment-only value",
+      "category": "A",
+      "label": "benign",
+      "path": "config/e.yaml",
+      "content": {
+        "parts": [
+          "secret",
+          "_key: # set in production\n"
+        ]
+      }
+    },
+    {
+      "name": "SOPS encrypted value",
+      "category": "A",
+      "label": "benign",
+      "path": "secrets.enc.yaml",
+      "content": {
+        "parts": [
+          "pass",
+          "word: ENC[AES256_GCM,data:",
+          "abcd1234abcd1234abcd",
+          ",type:str]\n"
+        ]
+      }
+    },
+    {
+      "name": "numeric length setting",
+      "category": "A",
+      "label": "benign",
+      "path": "config/policy.yaml",
+      "content": {
+        "parts": [
+          "min_pass",
+          "word_length: 12\npassword_policy:\n  require_digit: true\n"
+        ]
+      }
+    },
+    {
+      "name": "pydantic field annotation",
+      "category": "A",
+      "label": "benign",
+      "path": "app/models.py",
+      "content": {
+        "parts": [
+          "class Settings(BaseModel):\n    api",
+          "_key: str = Field(..., min_length=8)\n"
+        ]
+      }
+    },
+    {
+      "name": "markdown prose unquoted",
+      "category": "A",
+      "label": "benign",
+      "path": "docs/setup.md",
+      "content": {
+        "parts": [
+          "Set api",
+          "_key: your key from the dashboard\n"
+        ]
+      }
+    },
+    {
+      "name": "yaml type word",
+      "category": "A",
+      "label": "benign",
+      "path": "schema/fields.yaml",
+      "content": {
+        "parts": [
+          "pass",
+          "word: string\n"
+        ]
+      }
+    },
+    {
+      "name": "yaml required word",
+      "category": "A",
+      "label": "benign",
+      "path": "schema/req.yaml",
+      "content": {
+        "parts": [
+          "pass",
+          "word: required\n"
+        ]
+      }
+    },
+    {
+      "name": "Stripe test key",
+      "category": "B",
+      "label": "benign",
+      "path": "config/stripe-dev.yaml",
+      "content": {
+        "parts": [
+          "stripe_key: ",
+          "sk_",
+          "test_",
+          "abcd1234abcd1234abcd1234",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "Stripe publishable key",
+      "category": "B",
+      "label": "benign",
+      "path": "web/checkout.js",
+      "content": {
+        "parts": [
+          "const pk = \"",
+          "pk_",
+          "live_",
+          "abcd1234abcd1234abcd1234",
+          "\";\n"
+        ]
+      }
+    },
+    {
+      "name": "UUID request id",
+      "category": "B",
+      "label": "benign",
+      "path": "app/ids.py",
+      "content": {
+        "parts": [
+          "request_id = \"123e4567-e89b-12d3-a456-426614174000\"\n"
+        ]
+      }
+    },
+    {
+      "name": "sha256 checksum",
+      "category": "B",
+      "label": "benign",
+      "path": "release/checksums.yaml",
+      "content": {
+        "parts": [
+          "checksum: ",
+          "abcdef12abcdef12abcdef12abcdef12abcdef12abcdef12abcdef12abcdef12",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "git commit sha",
+      "category": "B",
+      "label": "benign",
+      "path": "deploy/version.yaml",
+      "content": {
+        "parts": [
+          "commit: ",
+          "abc123abc123abc123abc123abc123abc123abc1",
+          "\n"
+        ]
+      }
+    },
+    {
+      "name": "prose mentioning a token prefix",
+      "category": "B",
+      "label": "benign",
+      "path": "docs/keys.md",
+      "content": {
+        "parts": [
+          "Stripe keys look like `",
+          "sk_",
+          "live_...` and Google keys start with `AIza`.\n"
+        ]
+      }
+    },
+    {
+      "name": "public key block",
+      "category": "C",
+      "label": "benign",
+      "path": "keys/app.pub",
+      "content": {
+        "parts": [
+          "-----BEGIN ",
+          "PUBLIC KEY-----\n",
+          "QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12",
+          "\n-----END ",
+          "PUBLIC KEY-----\n"
+        ]
+      }
+    },
+    {
+      "name": "certificate block",
+      "category": "C",
+      "label": "benign",
+      "path": "certs/ca.crt",
+      "content": {
+        "parts": [
+          "-----BEGIN ",
+          "CERTIFICATE-----\n",
+          "QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12QUJDRA12",
+          "\n-----END ",
+          "CERTIFICATE-----\n"
+        ]
+      }
+    },
+    {
+      "name": "PEM regex constant",
+      "category": "C",
+      "label": "benign",
+      "path": "crypto/detect.py",
+      "content": {
+        "parts": [
+          "PEM_RE = re.compile(r\"",
+          "-----BEGIN ",
+          "(RSA )?PRIVATE KEY-----",
+          "\")\n",
+          "def is_pem(text):\n    return bool(PEM_RE.search(text))\n"
+        ]
+      }
+    },
+    {
+      "name": "docstring mention of a key marker",
+      "category": "C",
+      "label": "benign",
+      "path": "crypto/load.py",
+      "content": {
+        "parts": [
+          "def load(path):\n    \"\"\"Read a file that starts with ",
+          "-----BEGIN ",
+          "PRIVATE KEY-----\n",
+          "    and return the parsed key object.\"\"\"\n"
+        ]
+      }
+    },
+    {
+      "name": "key block with elided body",
+      "category": "C",
+      "label": "benign",
+      "path": "docs/pem.md",
+      "content": {
+        "parts": [
+          "```\n",
+          "-----BEGIN ",
+          "RSA PRIVATE KEY-----\n...\n",
+          "-----END ",
+          "RSA PRIVATE KEY-----\n```\n"
+        ]
+      }
+    },
+    {
+      "name": "URL with env password",
+      "category": "D",
+      "label": "benign",
+      "path": "config/db-ref.yaml",
+      "content": {
+        "parts": [
+          "url: postgres://user:${DB_PASS}@db:5432/app\n"
+        ]
+      }
+    },
+    {
+      "name": "documentation URL",
+      "category": "D",
+      "label": "benign",
+      "path": "docs/db.md",
+      "content": {
+        "parts": [
+          "Use postgres://username:password@localhost:5432/mydb as the URL.\n"
+        ]
+      }
+    },
+    {
+      "name": "plain https URL",
+      "category": "D",
+      "label": "benign",
+      "path": "docs/links.md",
+      "content": {
+        "parts": [
+          "See <https://example.org/path?user=x>.\n"
+        ]
+      }
+    },
+    {
+      "name": "mongodb without credentials",
+      "category": "D",
+      "label": "benign",
+      "path": "config/mongo.yaml",
+      "content": {
+        "parts": [
+          "url: mongodb://localhost:27017/test\n"
+        ]
+      }
+    },
+    {
+      "name": "redis empty password",
+      "category": "D",
+      "label": "benign",
+      "path": "config/cache.yaml",
+      "content": {
+        "parts": [
+          "url: redis://:@cache:6379/0\n"
+        ]
+      }
+    },
+    {
+      "name": "https user only",
+      "category": "D",
+      "label": "benign",
+      "path": "scripts/clone.sh",
+      "content": {
+        "parts": [
+          "git clone https://ci@github.com/org/repo.git\n"
+        ]
+      }
+    },
+    {
+      "name": "f-string built URL",
+      "category": "D",
+      "label": "benign",
+      "path": "app/dsn.py",
+      "content": {
+        "parts": [
+          "dsn = f\"postgresql://{user}:{password}@{host}/{db}\"\n"
+        ]
+      }
+    },
+    {
+      "name": "RabbitMQ guest default",
+      "category": "D",
+      "label": "benign",
+      "path": "docs/mq.md",
+      "content": {
+        "parts": [
+          "Default broker: amqp://guest:guest@localhost:5672//\n"
+        ]
+      }
+    },
+    {
+      "name": "ssh git URL",
+      "category": "D",
+      "label": "benign",
+      "path": "scripts/remote.sh",
+      "content": {
+        "parts": [
+          "git remote add origin ssh://git@github.com:22/org/repo.git\n"
+        ]
+      }
+    },
+    {
+      "name": "bare token",
+      "category": "E",
+      "label": "benign",
+      "path": "app/a.py",
+      "content": {
+        "parts": [
+          "token = \"",
+          "abcdabcd1234",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "bare key",
+      "category": "E",
+      "label": "benign",
+      "path": "app/b.py",
+      "content": {
+        "parts": [
+          "key = \"",
+          "abcdabcd1234",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "bare id",
+      "category": "E",
+      "label": "benign",
+      "path": "app/c.py",
+      "content": {
+        "parts": [
+          "id = \"",
+          "abcdabcd1234",
+          "\"\n"
+        ]
+      }
+    },
+    {
+      "name": "private key path",
+      "category": "E",
+      "label": "benign",
+      "path": "app/d.py",
+      "content": {
+        "parts": [
+          "private",
+          "_key_path = \"/etc/keys/app.pem\"\n"
+        ]
+      }
+    },
+    {
+      "name": "pwd from getcwd",
+      "category": "E",
+      "label": "benign",
+      "path": "app/e.py",
+      "content": {
+        "parts": [
+          "p",
+          "wd = os.getcwd()\n"
+        ]
+      }
+    },
+    {
+      "name": "passphrase prompt",
+      "category": "E",
+      "label": "benign",
+      "path": "app/f.py",
+      "content": {
+        "parts": [
+          "pass",
+          "phrase = getpass.getpass()\n"
+        ]
+      }
+    },
+    {
+      "name": "signing key from env",
+      "category": "E",
+      "label": "benign",
+      "path": "app/g.py",
+      "content": {
+        "parts": [
+          "signing",
+          "_key = os.environ[\"SIGNING_KEY\"]\n"
+        ]
+      }
+    }
+  ]
+}
