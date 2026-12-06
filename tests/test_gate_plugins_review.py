@@ -115,6 +115,14 @@ def test_a_long_path_keeps_its_line_for_sarif() -> None:
     assert sarif["region"]["startLine"] == 123
 
 
+def test_a_path_longer_than_any_display_limit_still_reaches_sarif_whole() -> None:
+    finding = {"path": "q" * 9000, "line": 7, "column": 3, "rule_id": "X-1", "message": "m"}
+    alert = _alert(finding, "1", {}, "AA01")
+    physical = _alert_location(alert.location_full)["physicalLocation"]
+    assert physical["artifactLocation"]["uri"] == "q" * 9000
+    assert physical["region"] == {"startLine": 7, "startColumn": 3}
+
+
 def test_tools_that_differ_after_the_display_limit_get_different_fingerprints() -> None:
     def alert(tool: str) -> Any:
         return _alert(

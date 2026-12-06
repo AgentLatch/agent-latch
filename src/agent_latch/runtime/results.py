@@ -202,7 +202,7 @@ def _plain(value: Any, limit: int = 2000) -> str:
     return safe_text(str(value), limit)
 
 
-_MAX_LOCATION_CHARS = 8192  # a result is already limited in size; this only bounds a hostile one
+_MAX_LOCATION_CHARS = 100_000  # the importer's own limit on one result: nothing longer exists
 _LOCATION_TAIL = re.compile(r"^(?P<head>.*?)(?P<tail>(?::\d+){1,2})$", re.DOTALL)
 
 
