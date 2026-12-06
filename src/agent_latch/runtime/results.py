@@ -93,6 +93,9 @@ class RuntimeAlert:
     # The full ``server/tool`` before it is shortened for display: only the fingerprint uses it,
     # so two tools that differ after the display limit never share one.
     entity_id: str = ""
+    # The whole location, made safe to show but not shortened: SARIF reads its path and line from
+    # it. ``location`` is the bounded text for the terminal.
+    location_full: str = ""
 
 
 def _rank(severity: str) -> int:
@@ -199,6 +202,7 @@ def _plain(value: Any, limit: int = 2000) -> str:
     return safe_text(str(value), limit)
 
 
+_MAX_LOCATION_CHARS = 8192  # a result is already limited in size; this only bounds a hostile one
 _LOCATION_TAIL = re.compile(r"^(?P<head>.*?)(?P<tail>(?::\d+){1,2})$", re.DOTALL)
 
 
@@ -217,6 +221,7 @@ def _alert(finding: dict[str, Any], order: str, sites: dict[str, str], fallback:
         severity=_severity(finding.get("severity")),
         rule_id=_plain(finding.get("rule_id") or fallback, 200),
         location=_bounded_location(_location(finding, order, sites)),
+        location_full=_plain(_location(finding, order, sites), _MAX_LOCATION_CHARS),
         owasp=tuple(_plain(item, 40) for item in finding.get("owasp") or []),
         title=_plain(title, 200),
         message=_plain(finding.get("message") or ""),
@@ -429,7 +434,7 @@ def runtime_sarif(
             "ruleId": alert.rule_id,
             "level": _SARIF_LEVEL.get(alert.severity, "warning"),
             "message": {"text": alert.message or alert.title or alert.rule_id},
-            "locations": [_alert_location(alert.location)],
+            "locations": [_alert_location(alert.location_full or alert.location)],
             "partialFingerprints": {"agentLatchRuntimeFinding/v1": _fingerprint(alert)},
             "properties": {
                 "severity": alert.severity,

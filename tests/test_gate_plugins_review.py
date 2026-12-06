@@ -109,6 +109,10 @@ def test_a_long_path_keeps_its_line_for_sarif() -> None:
     assert alert.location.endswith(":123") and len(alert.location) <= 500
     region = _alert_location(alert.location)["physicalLocation"]["region"]
     assert region["startLine"] == 123
+    # SARIF gets the whole path, not the shortened terminal text.
+    sarif = _alert_location(alert.location_full)["physicalLocation"]
+    assert sarif["artifactLocation"]["uri"] == "p" * 600
+    assert sarif["region"]["startLine"] == 123
 
 
 def test_tools_that_differ_after_the_display_limit_get_different_fingerprints() -> None:

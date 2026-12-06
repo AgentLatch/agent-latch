@@ -148,9 +148,10 @@ def write_coverage(path: Path, coverage: Mapping[str, Any]) -> None:
     temporary = Path(name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            if hasattr(os, "fchmod"):
+                os.fchmod(stream.fileno(), 0o600)  # the open file, never a path that may be swapped
             json.dump(coverage, stream, ensure_ascii=False, indent=2)
             stream.write("\n")
-        os.chmod(temporary, 0o600)
         os.replace(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)
