@@ -2,6 +2,8 @@
 
 A runtime gate can ship in its own Python package and still run in `import-logs`, `demo` and the proxy's automatic import. The importer finds it through the `agent_latch.gates` entry point, the same way it finds connectors. Every runtime output then says which gates ran, so a gate that did not run never looks like "no findings".
 
+![How runtime gate plugins work: the proxy records an agent's tool messages, the importer hands each event to the built-in checkers and to any installed plug-in checkers, and the run produces findings plus a coverage report card that lists which checkers ran. A broken plug-in is skipped and listed, never silent.](assets/diagrams/gate-plugins.svg)
+
 This release adds plugin support only. No gate moved out of this package or was removed; all seven runtime gates (ALR02, ALR03, ALR04, ALR05, ALR10, ALR16, ALR17) are still built in, and every gate in the catalog is `free`. Gates are monitor-only previews: they report findings and never block a call.
 
 ## For operators
