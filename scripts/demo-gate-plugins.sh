@@ -29,7 +29,7 @@ fi
 say() { printf '\n== %s\n' "$*"; }
 
 say "fresh virtual environment in $work/venv"
-"$python" -m venv "$work/venv"
+"$python" -m venv --clear "$work/venv"
 venv="$work/venv/bin"
 "$venv/python" -m pip install --quiet --disable-pip-version-check ${pip_args[@]+"${pip_args[@]}"} "setuptools>=77"
 "$venv/python" -m pip install --quiet --disable-pip-version-check ${pip_args[@]+"${pip_args[@]}"} \

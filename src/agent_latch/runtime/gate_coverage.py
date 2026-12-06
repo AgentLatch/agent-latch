@@ -6,7 +6,8 @@ mode 0600), prints a short summary, and the runtime report and its SARIF repeat 
 changes findings, severity or exit codes.
 
 States: ``ran``; ``not installed`` (a ``pro`` catalog gate with no plugin); ``not licensed``
-(the gate's ``availability()`` said unavailable); ``failed to load``; ``disabled`` (the gate raised
+(the gate's ``availability()`` said unavailable); ``failed to load``; ``no events`` (the gate loaded but the import evaluated no events, so
+nothing was checked); ``disabled`` (the gate raised
 ``GateDisabled`` during the run); ``disabled by operator`` (``--no-plugin-gates``).
 
 Standard library only. Text that came from a plugin is already masked and shortened by the
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -37,12 +39,15 @@ COVERAGE_FILE = "gate-coverage.json"
 MAX_COVERAGE_BYTES = 1_000_000
 
 RAN = "ran"
+NO_EVENTS = "no events"
 NOT_INSTALLED = "not installed"
 NOT_LICENSED = "not licensed"
 FAILED_TO_LOAD = "failed to load"
 DISABLED = "disabled"
 DISABLED_BY_OPERATOR = "disabled by operator"
-COVERAGE_STATES = (RAN, NOT_INSTALLED, NOT_LICENSED, FAILED_TO_LOAD, DISABLED, DISABLED_BY_OPERATOR)
+COVERAGE_STATES = (
+    RAN, NO_EVENTS, NOT_INSTALLED, NOT_LICENSED, FAILED_TO_LOAD, DISABLED, DISABLED_BY_OPERATOR
+)
 
 _FROM_LOAD_STATE = {
     STATE_LOADED: RAN,
@@ -51,6 +56,7 @@ _FROM_LOAD_STATE = {
     STATE_DISABLED: DISABLED_BY_OPERATOR,
 }
 _LABEL = {
+    NO_EVENTS: "NOT RUN (no events were evaluated)",
     FAILED_TO_LOAD: "NOT RUN",
     NOT_LICENSED: "NOT RUN (not licensed)",
     NOT_INSTALLED: "NOT RUN (not installed)",
@@ -84,6 +90,8 @@ def build_coverage(
         state = _FROM_LOAD_STATE.get(status.state, FAILED_TO_LOAD)
         detail = status.detail
         count = events.get(status.gate_id, 0) if status.state == STATE_LOADED else 0
+        if status.state == STATE_LOADED and count == 0:
+            state = NO_EVENTS  # loaded, but it checked nothing: never "ran"
         if status.state == STATE_LOADED and status.gate_id in disabled:
             state = DISABLED
             reason = disabled[status.gate_id]
@@ -134,8 +142,10 @@ def build_coverage(
 def write_coverage(path: Path, coverage: Mapping[str, Any]) -> None:
     """Replace ``path`` with ``coverage`` (mode 0600). Raises ``OSError``."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # A new, uniquely named file (mode 0600, never an existing one or a symlink): the name can
+    # never be one of the importer's inputs, and nothing already on disk is truncated.
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    temporary = Path(name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             json.dump(coverage, stream, ensure_ascii=False, indent=2)
@@ -161,7 +171,7 @@ def read_coverage(path: Path) -> tuple[dict[str, Any] | None, str]:
         return None, f"{path.name} is larger than {MAX_COVERAGE_BYTES} bytes"
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):  # bad UTF-8 or JSON, a huge integer, deep nesting
         return None, f"{path.name} is not valid JSON"
     if (
         not isinstance(data, dict) or data.get("schema") != COVERAGE_SCHEMA
@@ -237,6 +247,7 @@ __all__ = [
     "FAILED_TO_LOAD",
     "NOT_INSTALLED",
     "NOT_LICENSED",
+    "NO_EVENTS",
     "RAN",
     "build_coverage",
     "coverage_path_for",

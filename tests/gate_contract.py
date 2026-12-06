@@ -63,7 +63,7 @@ def assert_gate_conforms(gate: Any, *, plugin: bool = True) -> None:
         assert api is not None, "a plugin must declare GATE_API"
     if api is not None:
         assert type(api) is int and api == GATE_API, f"GATE_API {api!r}, core supports {GATE_API}"
-    keys = getattr(gate, "POLICY_KEYS", None)
+    keys = getattr(gate, "POLICY_KEYS", ())
     assert isinstance(keys, tuple) and all(isinstance(key, str) for key in keys), (
         "POLICY_KEYS must be a tuple of strings"
     )

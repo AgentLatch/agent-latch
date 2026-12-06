@@ -186,7 +186,13 @@ def test_a_real_entry_point_in_a_dist_info_is_found(
         f"[{ENTRY_POINT_GROUP}]\nREAL01 = realgate_pkg\n", encoding="utf-8"
     )
     monkeypatch.syspath_prepend(str(site))
-    monkeypatch.setattr(importer, "_plugin_entry_points", importer._real_plugin_entry_points)
+    real_entry_points = importer._real_plugin_entry_points
+    # The real metadata lookup, limited to this test's distribution: a plugin installed in the
+    # developer's environment must not change the result.
+    monkeypatch.setattr(
+        importer, "_plugin_entry_points",
+        lambda: [e for e in real_entry_points() if getattr(e.dist, "name", "") == "realgate"],
+    )
     gates, statuses = discover_gates_with_status()
     assert gates[-1].gate_id == "REAL01"
     status = statuses[-1]

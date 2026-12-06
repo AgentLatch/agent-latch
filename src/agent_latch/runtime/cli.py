@@ -926,8 +926,9 @@ def _gates(args: argparse.Namespace) -> int:
         return 2
     rows = [("GATE", "SOURCE", "PACKAGE", "GATE_API", "STATE")]
     for entry in build_coverage(statuses, {}, {})["gates"]:
-        state = "loaded" if entry["state"] == "ran" else entry["state"]
-        if entry["detail"] and entry["state"] != "ran":
+        listed = entry["state"] in ("ran", "no events")  # this command runs no events
+        state = "loaded" if listed else entry["state"]
+        if entry["detail"] and not listed:
             state += f": {safe_text(entry['detail'], 200)}"
         package = " ".join(part for part in (entry["package"], entry["version"]) if part) or "-"
         api = "-" if entry["gate_api"] is None else str(entry["gate_api"])

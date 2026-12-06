@@ -90,6 +90,9 @@ class RuntimeAlert:
     definition: str = ""
     # The gate that wrote the row; shown for a plugin gate that is not in the catalog.
     gate: str = ""
+    # The full ``server/tool`` before it is shortened for display: only the fingerprint uses it,
+    # so two tools that differ after the display limit never share one.
+    entity_id: str = ""
 
 
 def _rank(severity: str) -> int:
@@ -196,18 +199,31 @@ def _plain(value: Any, limit: int = 2000) -> str:
     return safe_text(str(value), limit)
 
 
+_LOCATION_TAIL = re.compile(r"^(?P<head>.*?)(?P<tail>(?::\d+){1,2})$", re.DOTALL)
+
+
+def _bounded_location(location: str, limit: int = 500) -> str:
+    """``location`` made safe to show and shortened, keeping a ``:line[:column]`` tail whole: the
+    SARIF region is read from it, so a long path must not turn line 123 into line 1."""
+    match = _LOCATION_TAIL.match(location)
+    if match is None or len(match["tail"]) >= limit:
+        return _plain(location, limit)
+    return _plain(match["head"], limit - len(match["tail"])) + match["tail"]
+
+
 def _alert(finding: dict[str, Any], order: str, sites: dict[str, str], fallback: str) -> RuntimeAlert:
     title = str(finding.get("family") or finding.get("title") or "").replace("_", " ")
     return RuntimeAlert(
         severity=_severity(finding.get("severity")),
         rule_id=_plain(finding.get("rule_id") or fallback, 200),
-        location=_plain(_location(finding, order, sites), 500),
+        location=_bounded_location(_location(finding, order, sites)),
         owasp=tuple(_plain(item, 40) for item in finding.get("owasp") or []),
         title=_plain(title, 200),
         message=_plain(finding.get("message") or ""),
         evidence=_plain(_evidence(finding)),
         order=order,
         entity=_plain(_entity(finding), 500),
+        entity_id=_entity(finding),
         definition=str(finding.get("definition_sha256") or ""),
         gate=fallback,
     )
@@ -442,7 +458,7 @@ def runtime_sarif(
 
 def _fingerprint(alert: RuntimeAlert) -> str:
     """Stable across runs: no event order, so a finding keeps its alert history."""
-    where = alert.entity or alert.location
+    where = alert.entity_id or alert.entity or alert.location
     text = f"{alert.rule_id}|{where}|{alert.definition}|{alert.message}"
     return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
 

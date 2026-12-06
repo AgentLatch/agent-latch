@@ -145,7 +145,7 @@ def _record_run(directory: Path, tools_mode: str, max_chars: int | None, label: 
         raise RuntimeError(f"run {label} recorded no payloads")
 
 
-def _import_run(directory: Path, baseline: Path | None, label: str) -> list[str]:
+def _import_run(directory: Path, baseline: Path | None, label: str, out: TextIO) -> list[str]:
     alr02.reset_state()
     policy = {"alr02_baseline": str(baseline)} if baseline else {}
     gates, statuses = discover_gates_with_status(policy)
@@ -153,7 +153,7 @@ def _import_run(directory: Path, baseline: Path | None, label: str) -> list[str]
         directory / "trace.jsonl", directory / "gate-results.csv", gates,
         payloads_path=directory / "payloads.jsonl", events_csv=directory / "events.csv",
         normalized_path=directory / "normalized.jsonl", summary=None, follow=False,
-        gate_statuses=statuses,
+        gate_statuses=statuses, coverage_out=out,
     ).run()
     lines = []
     with (directory / "gate-results.csv").open(encoding="utf-8", newline="") as stream:
@@ -205,7 +205,7 @@ def _run_tool_drift(directory: Path, out: TextIO) -> None:
         out.write("agent-latch-runtime: demo: baseline approved outside the logs; runs:\n")
         for folder, mode, baseline, max_chars in _DRIFT_RUNS:
             _record_run(directory / folder, mode, max_chars, folder)
-            lines = _import_run(directory / folder, baselines.get(baseline or ""), folder)
+            lines = _import_run(directory / folder, baselines.get(baseline or ""), folder, out)
             out.write(f"  {folder}\n")
             out.writelines(f"    {line}\n" for line in lines or ["(no ALR02 or ALR04 records)"])
             out.flush()

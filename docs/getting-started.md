@@ -121,14 +121,14 @@ for d in ~/projects/agents/*/; do agent-latch scan "$d"; done
 
 | Files | Checks |
 |---|---|
-| `*.py` | Source rules (`PY*`, `AG*`), prompts written in code (`PRM*`), and secrets (`SEC001`) |
+| `*.py` | Source rules (`PY*`, `AG*`), prompts written in code (`PRM*`), and secrets (`SEC001`, `ALR10-S01`, `ALR10-S02`) |
 | `*.yaml`, `*.yml` | Prompt-like keys such as `system_prompt`, `instructions`, `goal`, `backstory`, `prompt` (`PRM*`), and secrets |
 | `*.prompt`, `*.prompty`, `*.j2`, `*.jinja`, `*.jinja2`, and `*.md`/`*.txt` inside a `prompts/` folder | Prompt rules (`PRM*`) and secrets |
-| `*.toml`, `*.txt`, `.env*` | Secrets (`SEC001`) |
+| `*.toml`, `*.ini`, `*.cfg`, `*.conf`, `*.properties`, `*.txt`, `.env*` | Secrets (`SEC001`, `ALR10-S01`, `ALR10-S02`); unquoted values are read in `.env` and config files, not in `.txt` |
 | `agent-manifest.yaml` in the target directory, and prompt files it references | Manifest rules (`MAN*`) and prompt rules (`PRM*`); referenced prompt files are also checked for secrets |
 | `requirements*.txt` | Dependency advisories (`DEP001`), only with `--dependencies` |
 
-No manifest is needed: every folder under the target is walked, and the `AG*` and `PRM*` checks run on source and prompt files directly. A manifest adds the `MAN*` checks; it can add findings but never hides them, so a misleading manifest cannot make a project look cleaner. Every other text file (JSON, JavaScript, shell scripts, Markdown, and so on) is checked for secrets (`SEC001`). Skipped: `.git`; installed environments, meaning a folder containing `pyvenv.cfg`, a `.tox` folder of such environments, or a `node_modules` folder with a package-manager marker such as `.package-lock.json`; symlinks, which can point outside the project; binary files; and files over 1 MB. A folder that is only *named* `venv` or `node_modules` is still scanned, so a project cannot hide code by naming a folder that way. See [RULES.md](RULES.md) for what each rule detects and misses.
+No manifest is needed: every folder under the target is walked, and the `AG*` and `PRM*` checks run on source and prompt files directly. A manifest adds the `MAN*` checks; it can add findings but never hides them, so a misleading manifest cannot make a project look cleaner. Every other text file (JSON, JavaScript, shell scripts, Markdown, key files, and so on) is checked for secrets (`SEC001`, private-key blocks `ALR10-S01`, credentials in URLs `ALR10-S02`). Skipped: `.git`; installed environments, meaning a folder containing `pyvenv.cfg`, a `.tox` folder of such environments, or a `node_modules` folder with a package-manager marker such as `.package-lock.json`; symlinks, which can point outside the project; binary files; and files over 1 MB. A folder that is only *named* `venv` or `node_modules` is still scanned, so a project cannot hide code by naming a folder that way. See [RULES.md](RULES.md) for what each rule detects and misses.
 
 ### Scan coverage
 

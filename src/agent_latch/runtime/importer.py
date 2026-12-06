@@ -371,17 +371,22 @@ def _plugin_gates(
             _warn_skipped(entry, package, reason)
             statuses.append(GateStatus(state=STATE_SKIPPED, detail=reason, **base))
             continue
-        declared = getattr(obj, "GATE_ID", None)
-        if isinstance(declared, str) and _PLUGIN_GATE_ID.fullmatch(declared):
-            base["gate_id"] = declared
-            base["name"] = safe_text(str(getattr(obj, "GATE_NAME", "") or ""), 80) or _catalog_name(
-                declared
-            )
         try:
+            declared = getattr(obj, "GATE_ID", None)
+            if isinstance(declared, str) and _PLUGIN_GATE_ID.fullmatch(declared):
+                base["gate_id"] = declared
+                base["name"] = safe_text(
+                    str(getattr(obj, "GATE_NAME", "") or ""), 80
+                ) or _catalog_name(declared)
             gate_id, evaluate, keys, api = _read_contract(obj, plugin=True)
         except _ContractError as error:
             _warn_skipped(entry, package, str(error))
             statuses.append(GateStatus(state=STATE_SKIPPED, detail=str(error), **base))
+            continue
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - a property may raise anything
+            reason = f"contract could not be read ({_short_error(error)})"
+            _warn_skipped(entry, package, reason)
+            statuses.append(GateStatus(state=STATE_SKIPPED, detail=reason, **base))
             continue
         try:
             state, reason = _availability(obj)
@@ -1355,6 +1360,8 @@ def _evaluate(gate: Gate, event: dict[str, Any]) -> dict[str, Any]:
         findings = gate_result.get("findings")
         if not isinstance(findings, list):
             raise TypeError("evaluate(event) result must contain a findings list")
+        if not all(isinstance(finding, Mapping) for finding in findings):
+            raise TypeError("every finding must be a JSON object")
         result: dict[str, Any] = {
             "gate_id": gate.gate_id,
             "status": "ok",

@@ -1,0 +1,6 @@
+# Deliberately insecure: credentials committed in a config file. Do not copy.
+# The values are fake and low-entropy.
+billing:
+  region: eu-west-1
+  api_key: demo1234demo1234  # SEC001: an unquoted value in a config file
+  database_url: postgres://billing:demo1234demo@db.internal:5432/billing  # ALR10-S02
