@@ -2,11 +2,16 @@
 
 - AG006: human approval explicitly turned off, so the agent acts without confirmation
   (AutoGen human_input_mode="NEVER" with code execution, auto_approve=True,
-  permission_mode="bypassPermissions", require_approval="never", ...).
+  permission_mode="bypassPermissions" or "acceptEdits", require_approval="never", a Claude Agent
+  SDK can_use_tool callback that always allows, ...). Options unpacked from a literal `**{...}`
+  count too.
                                   (ASI09 Human-Agent Trust Exploitation; ASI02 / ASI05)
 - AG007: an agent loop with no effective bound: max_iterations=None, a very high iteration
   or recursion limit, or `while True:` around an agent call with no way out.
                                   (ASI08 Cascading Failures)
+- ALR07-S01: a Claude Agent SDK allowed_tools entry that pre-approves a whole tool or MCP server
+  ("Bash", "Write", "Edit", "Bash(*)", "mcp__<server>__*", "mcp__<server>").
+                                  (ASI02 Tool Misuse and Exploitation; ASI05)
 
 Single-file, name-based heuristics over the AST. Nothing is imported or executed.
 """
@@ -40,6 +45,23 @@ def _literal(node: ast.AST | None) -> object:
     return node.value if isinstance(node, ast.Constant) else ...
 
 
+def _options(call: ast.Call) -> list[tuple[str, ast.expr]]:
+    """The call's named options: its keyword arguments, plus the string keys of a literal
+    `**{...}` unpacked into it. A `**dict(...)` needs no unpacking: that dict() call is a call
+    with keywords, so the rules already see it on its own."""
+    options: list[tuple[str, ast.expr]] = []
+    for keyword in call.keywords:
+        if keyword.arg is not None:
+            options.append((keyword.arg, keyword.value))
+        elif isinstance(keyword.value, ast.Dict):
+            options.extend(
+                (key.value, value)
+                for key, value in zip(keyword.value.keys, keyword.value.values)
+                if isinstance(key, ast.Constant) and isinstance(key.value, str)
+            )
+    return options
+
+
 # ---------------------------------------------------------------- AG006: approval disabled
 
 # Keyword set to True turns off confirmation before tool or code execution.
@@ -56,16 +78,67 @@ _AUTO_APPROVE_KWARGS = {
 # Keyword whose string value says "never ask a human".
 _APPROVAL_MODE_KWARGS = {"approval_mode", "approval_policy", "permission_mode", "require_approval"}
 _NO_APPROVAL_VALUES = {"never", "none", "auto", "always_approve", "bypasspermissions", "full-auto", "yolo"}
+# Claude Agent SDK permission modes that skip the human for part of the work, not all of it.
+# They are reported at medium severity and say what still decides.
+_PARTIAL_PERMISSION_MODES = {
+    "acceptedits": "approves file creation, edits and deletion without asking a human.",
+    "auto": "lets a model classifier, not a human, approve each tool call.",
+}
+# A can_use_tool callback may print or log before it answers; anything else counts as a check.
+_LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 
 
-def _code_execution_enabled(call: ast.Call) -> bool:
+def _code_execution_enabled(options: list[tuple[str, ast.expr]]) -> bool:
     """AutoGen executes code unless code_execution_config is False or None."""
-    for keyword in call.keywords:
-        if keyword.arg == "code_execution_config":
-            return _literal(keyword.value) not in (False, None)
-        if keyword.arg == "code_executor":
-            return _literal(keyword.value) is not None
+    for name, value in options:
+        if name == "code_execution_config":
+            return _literal(value) not in (False, None)
+        if name == "code_executor":
+            return _literal(value) is not None
     return False
+
+
+def _allows(node: ast.AST | None) -> bool:
+    """PermissionResultAllow(...): the Claude Agent SDK's "yes" from a can_use_tool callback."""
+    return isinstance(node, ast.Call) and _last(_dotted(node.func)) == "PermissionResultAllow"
+
+
+def _is_log_call(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    return _dotted(node.func) == "print" or (
+        isinstance(node.func, ast.Attribute) and node.func.attr in _LOG_METHODS
+    )
+
+
+def _always_allows(function: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> bool:
+    """True if the callback can only say yes: a docstring, print or log calls, then
+    `return PermissionResultAllow(...)`. Any other statement counts as a real check."""
+    if isinstance(function, ast.Lambda):
+        return _allows(function.body)
+    body = function.body
+    if body and isinstance(body[0], ast.Expr) and isinstance(_literal(body[0].value), str):
+        body = body[1:]
+    if not body or not (isinstance(body[-1], ast.Return) and _allows(body[-1].value)):
+        return False
+    return all(
+        isinstance(statement, ast.Pass)
+        or (isinstance(statement, ast.Expr) and _is_log_call(statement.value))
+        for statement in body[:-1]
+    )
+
+
+def _always_allow_callback(
+    value: ast.expr, functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]]
+) -> str | None:
+    """The name of a can_use_tool callback, defined in this file, that never says no."""
+    if isinstance(value, ast.Lambda):
+        return "lambda" if _always_allows(value) else None
+    if not isinstance(value, (ast.Name, ast.Attribute)):
+        return None
+    name = _last(_dotted(value))
+    definitions = functions.get(name, [])
+    return name if definitions and all(_always_allows(item) for item in definitions) else None
 
 
 def _approval_findings(tree: ast.Module, path: str) -> list[Finding]:
@@ -90,26 +163,38 @@ def _approval_findings(tree: ast.Module, path: str) -> list[Finding]:
             )
         )
 
+    functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+    for node in walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            functions.setdefault(node.name, []).append(node)
+
+    # Each finding points at the call's first line, as AG006 always has: inline ignore comments and
+    # .agent-latch-ignore entries match by line, so moving it would break suppressions users already have.
     for node in walk(tree):
         if not isinstance(node, ast.Call):
             continue
         callee = _last(_dotted(node.func)) or "call"
-        for keyword in node.keywords:
-            value = _literal(keyword.value)
-            if keyword.arg == "human_input_mode" and value == "NEVER":
-                if _code_execution_enabled(node):
+        options = _options(node)
+        for name, option in options:
+            value = _literal(option)
+            mode = value.strip().lower() if isinstance(value, str) else None
+            if name == "human_input_mode" and value == "NEVER":
+                if _code_execution_enabled(options):
                     add(node, "high", ("ASI09", "ASI05"), f'{callee}(human_input_mode="NEVER", code execution on)',
                         f"{callee} runs model-written code with no human in the loop.")
-            elif keyword.arg in _AUTO_APPROVE_KWARGS and value is True:
-                add(node, "high", ("ASI09", "ASI02"), f"{callee}({keyword.arg}=True)",
-                    f"{keyword.arg}=True approves the agent's actions automatically.")
-            elif (
-                keyword.arg in _APPROVAL_MODE_KWARGS
-                and isinstance(value, str)
-                and value.strip().lower() in _NO_APPROVAL_VALUES
-            ):
-                add(node, "high", ("ASI09", "ASI02"), f"{callee}({keyword.arg}={value!r})",
-                    f"{keyword.arg}={value!r} lets the agent act without asking a human.")
+            elif name in _AUTO_APPROVE_KWARGS and value is True:
+                add(node, "high", ("ASI09", "ASI02"), f"{callee}({name}=True)",
+                    f"{name}=True approves the agent's actions automatically.")
+            elif name == "permission_mode" and mode in _PARTIAL_PERMISSION_MODES:
+                add(node, "medium", ("ASI09", "ASI02"), f"{callee}({name}={value!r})",
+                    f"{name}={value!r} {_PARTIAL_PERMISSION_MODES[mode]}")
+            elif name in _APPROVAL_MODE_KWARGS and mode in _NO_APPROVAL_VALUES:
+                add(node, "high", ("ASI09", "ASI02"), f"{callee}({name}={value!r})",
+                    f"{name}={value!r} lets the agent act without asking a human.")
+            elif name == "can_use_tool" and (callback := _always_allow_callback(option, functions)):
+                add(node, "high", ("ASI09", "ASI02"), f"{callee}(can_use_tool={callback})",
+                    (f"The can_use_tool callback {callback} returns PermissionResultAllow() for every "
+                     "tool call, so the approval step never says no."))
     return results
 
 
@@ -217,9 +302,78 @@ def _loop_finding(node: ast.AST, path: str, evidence: str, why: str) -> Finding:
     )
 
 
+# ---------------------------------------------------------------- ALR07-S01: wide allowed_tools
+
+# Claude Agent SDK built-in tools that act on the machine. In allowed_tools, the bare name (or a
+# rule that matches everything, such as "Bash(*)") pre-approves every input: any command, any path.
+_WIDE_BUILTIN_TOOLS = {
+    "Bash": "pre-approves every shell command",
+    "Write": "pre-approves writing any file",
+    "Edit": "pre-approves editing any file",
+}
+
+
+def _matches_everything(rule: str) -> bool:
+    """'' (a bare tool), '*', ':*', '**', '/**', '//**' or '~/**'."""
+    rule = rule.strip()
+    rest = rule.lstrip(":~/")
+    return not rule or (bool(rest) and set(rest) == {"*"})
+
+
+def _wide_entry(entry: str) -> str | None:
+    """Why an allowed_tools entry approves a whole tool or MCP server, or None if it is scoped."""
+    entry = entry.strip()
+    if entry == "*":
+        return "pre-approves every tool"
+    tool, paren, rule = entry.partition("(")
+    if tool in _WIDE_BUILTIN_TOOLS and (not paren or (rule.endswith(")") and _matches_everything(rule[:-1]))):
+        return _WIDE_BUILTIN_TOOLS[tool]
+    parts = entry.split("__")
+    if parts[0] == "mcp" and len(parts) in (2, 3) and parts[1] and (len(parts) == 2 or parts[2] == "*"):
+        return f"pre-approves every tool of the {parts[1]} MCP server, including tools it adds later"
+    return None
+
+
+def _allowed_tools_findings(tree: ast.Module, path: str) -> list[Finding]:
+    results: list[Finding] = []
+    for node in walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        callee = _last(_dotted(node.func)) or "call"
+        for name, option in _options(node):
+            if name != "allowed_tools" or not isinstance(option, (ast.List, ast.Tuple, ast.Set)):
+                continue
+            for element in option.elts:
+                entry = _literal(element)
+                why = _wide_entry(entry) if isinstance(entry, str) else None
+                if why is None:
+                    continue
+                shell = entry.strip() == "*" or entry.strip().startswith("Bash")
+                results.append(
+                    Finding(
+                        rule_id="ALR07-S01",
+                        title="Tool pre-approved for any input",
+                        severity="high" if shell else "medium",
+                        message=(
+                            f"The allowed_tools entry {entry!r} {why}, so the agent uses it without "
+                            "asking anyone. Pre-approve narrow rules instead, such as "
+                            "'Bash(git status)' or 'mcp__server__fetch', and leave the rest to the "
+                            "permission prompt or a can_use_tool check."
+                        ),
+                        path=path,
+                        line=element.lineno,
+                        column=element.col_offset + 1,
+                        owasp=("ASI02", "ASI05") if shell else ("ASI02",),
+                        confidence="high" if shell else "medium",
+                        evidence=f"{callee}(allowed_tools=[{entry!r}])",
+                    )
+                )
+    return results
+
+
 # ---------------------------------------------------------------- entry point
 
 
 def scan_oversight(tree: ast.Module, path: str) -> list[Finding]:
-    """AG006 and AG007 for one parsed Python file. scan_python lowers test-file severity."""
-    return [*_approval_findings(tree, path), *_loop_findings(tree, path)]
+    """AG006, AG007 and ALR07-S01 for one parsed Python file. scan_python lowers test-file severity."""
+    return [*_approval_findings(tree, path), *_loop_findings(tree, path), *_allowed_tools_findings(tree, path)]

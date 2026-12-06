@@ -39,10 +39,10 @@ AgentLatch is often run on agents someone else wrote, so nothing inside the scan
 | ID | Category | Gates | Current rules |
 |---|---|---|---|
 | ASI01 | Agent Goal Hijack | `ALR01`, `ALR04`, `ALR05` | `AG003`, `PRM001`, `PRM002`, `ALR01-S01`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR05-R01`, `ALR05-R02`, `ALR05-R03` |
-| ASI02 | Tool Misuse and Exploitation | `ALR02`, `ALR03`, `ALR04`, `ALR06`, `ALR07`, `ALR09`, `ALR12`, `ALR17` | `PY001`, `PY002`, `PY003`, `AG001`, `AG002`, `AG004`, `AG005`, `AG006`, `MAN001`, `MAN002`, `MAN003`, `ALR02-001`, `ALR02-002`, `ALR02-003`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR06-S02`, `ALR12-S01`, `ALR17-S01`, `ALR17-S02`, `ALR17-R01`, `ALR17-R02` |
+| ASI02 | Tool Misuse and Exploitation | `ALR02`, `ALR03`, `ALR04`, `ALR06`, `ALR07`, `ALR09`, `ALR12`, `ALR17` | `PY001`, `PY002`, `PY003`, `AG001`, `AG002`, `AG004`, `AG005`, `AG006`, `MAN001`, `MAN002`, `MAN003`, `ALR02-001`, `ALR02-002`, `ALR02-003`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR06-S02`, `ALR07-S01`, `ALR12-S01`, `ALR17-S01`, `ALR17-S02`, `ALR17-R01`, `ALR17-R02` |
 | ASI03 | Identity and Privilege Abuse | `ALR03`, `ALR07`, `ALR09`, `ALR10`, `ALR17` | `AG001`, `AG004`, `AG005`, `SEC001`, `MAN001`, `MAN002`, `MAN003`, `ALR03-S01`, `ALR10-S01`, `ALR10-S02`, `ALR10-R01`, `ALR10-R02`, `ALR17-S01`, `ALR17-S02`, `ALR17-R01`, `ALR17-R02` |
 | ASI04 | Agentic Supply Chain Vulnerabilities | `ALR02`, `ALR03`, `ALR04`, `ALR10`, `ALR11` | `SEC001`, `DEP001`, `ALR02-001`, `ALR02-002`, `ALR02-003`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR10-S01`, `ALR10-S02`, `ALR11-S01` |
-| ASI05 | Unexpected Code Execution (RCE) | `ALR06`, `ALR07`, `ALR09` | `PY001`, `PY002`, `AG002`, `AG004`, `AG005`, `AG006`, `MAN001`, `ALR06-S01`, `ALR06-S02` |
+| ASI05 | Unexpected Code Execution (RCE) | `ALR06`, `ALR07`, `ALR09` | `PY001`, `PY002`, `AG002`, `AG004`, `AG005`, `AG006`, `MAN001`, `ALR06-S01`, `ALR06-S02`, `ALR07-S01` |
 | ASI06 | Memory & Context Poisoning | `ALR13` | `ALR13-S01`, `ALR13-S02` (partial) |
 | ASI07 | Insecure Inter-Agent Communication | `ALR03`, `ALR12` | `ALR03-S01`, `ALR12-S01` (partial) |
 | ASI08 | Cascading Failures | `ALR08` | `AG007`, `ALR08-S01`, `ALR08-S02` (partial) |
@@ -70,7 +70,8 @@ src/agent_latch/
   findings.py     # Finding dataclass; dedupe() for merging findings; is_test_path() for test-file severity
   rules.py        # PY*/AG001/AG002/SEC001/ALR10-S01/ALR10-S02 rules, project walker, prompt-file scan, pip-audit integration
   agent_code.py   # manifest-free agent checks: prompts in code/YAML (PRM*), AG004, AG005
-  oversight.py    # AG006 human approval disabled (ASI09), AG007 unbounded agent loops (ASI08)
+  oversight.py    # AG006 human approval disabled (ASI09), AG007 unbounded agent loops (ASI08),
+                  # ALR07-S01 whole tool or MCP server pre-approved in allowed_tools (ASI02)
   memory.py       # ALR13: untrusted memory writes (ASI06), memory shared across sessions
   endpoints.py    # ALR12-S01 plaintext endpoints, ALR03-S01 server bound to all interfaces (ASI07)
   resilience.py   # ALR08-S01 missing timeout, ALR08-S02 unbounded retry (ASI08)
@@ -248,7 +249,7 @@ Exit codes are `0` for passed, `1` for findings at or above `--fail-on` (unknown
 | `AG003` | `ALR05` | `taint.py` | web/HTTP/tool output flowing unfenced into LLM messages |
 | `AG004` | `ALR09` | `agent_code.py` | model-exposed tool that runs commands, writes files/DB, sends email or HTTP writes, with no approval gate |
 | `AG005` | `ALR07` | `agent_code.py` | unrestricted built-in tool (`ShellTool`, `PythonREPLTool`, unscoped `FileManagementToolkit`, ...) |
-| `AG006` | `ALR09` | `oversight.py` | human approval disabled (`human_input_mode="NEVER"` with code execution, `auto_approve=True`, ...) |
+| `AG006` | `ALR09` | `oversight.py` | human approval disabled (`human_input_mode="NEVER"` with code execution, `auto_approve=True`, `permission_mode="acceptEdits"`, an always-allow `can_use_tool`, ...) |
 | `AG007` | `ALR08` | `oversight.py` | agent loop without an effective limit (`max_iterations=None`, huge limits, endless `while True`) |
 | `SEC001` | `ALR10` | `rules.py` | credential-like assignments (quoted anywhere; unquoted in `.env` and config files) and known token shapes (value redacted) |
 | `ALR10-S01` | `ALR10` | `rules.py` | private-key block with a body (key material never reported) |
@@ -266,6 +267,7 @@ Exit codes are `0` for passed, `1` for findings at or above `--fail-on` (unknown
 | `ALR04-R03` | `ALR04` | `gates/alr04.py` | tool name collides with or resembles another server's listed tool |
 | `ALR06-S01` | `ALR06` | `sandbox.py` | unsafe deserialization (`yaml.load`, `pickle`, `torch.load`, dangerous loader options) |
 | `ALR06-S02` | `ALR06` | `sandbox.py` | model-written code runs without a sandbox |
+| `ALR07-S01` | `ALR07` | `oversight.py` | `allowed_tools` entry that pre-approves a whole tool or MCP server (`"Bash"`, `"Bash(*)"`, `"mcp__srv__*"`) |
 | `ALR08-S01` | `ALR08` | `resilience.py` | outbound HTTP call without a timeout |
 | `ALR08-S02` | `ALR08` | `resilience.py` | retry without a limit |
 | `ALR11-S01` | `ALR11` | `sandbox.py` | `trust_remote_code=True` on a model or dataset loader |
@@ -305,7 +307,7 @@ Runtime gates are monitor-only plugins in `agent_latch/gates/` (one module per g
 - Use `from __future__ import annotations`, type hints, and `pathlib.Path` throughout. Use frozen dataclasses for value types.
 - Rules are static heuristics. Parse with `ast` and never import or execute scanned code. Load YAML only with `yaml.SafeLoader` (see `manifest._LineLoader`).
 - The project walker (`rules.iter_project_files` / `scan_project`) visits every folder and every text file (see the design principle above). By file type: `.py` gets source, agent, and prompt rules; `.yaml`/`.yml` (except manifests, which `manifest.py` handles) gets YAML prompt checks; prompt templates (`rules.PROMPT_SUFFIXES`, and `.md`/`.txt` under a `prompts/` folder) get prompt rules; every text file gets `SEC001`, `ALR10-S01` and `ALR10-S02`; unquoted `SEC001` values are read only in `.env` and config files (`rules._CONFIG_SUFFIXES`). Keep these limits intentional and documented in `docs/getting-started.md`.
-- Noisy rules report findings in test files at low severity instead of dropping them, so real problems in tests stay visible: `SEC001` itself, and `findings.TEST_DEMOTED_RULES` (`PY001`, `AG004`, `AG006`, `AG007`, `ALR10-S01`, `ALR10-S02`, `ALR14-S01`, `ALR17-S01`, `ALR17-S02`) through `demote_test_findings`.
+- Noisy rules report findings in test files at low severity instead of dropping them, so real problems in tests stay visible: `SEC001` itself, and `findings.TEST_DEMOTED_RULES` (`PY001`, `AG004`, `AG006`, `AG007`, `ALR07-S01`, `ALR10-S01`, `ALR10-S02`, `ALR14-S01`, `ALR17-S01`, `ALR17-S02`) through `demote_test_findings`.
 - **Scan coverage is part of every static report.** `rules.scan_project_with_coverage` returns the findings plus a `ScanCoverage` (files read, skipped by reason, Python/YAML files that did not parse, installed environments skipped). A new skip path in the walker must record itself there, never skip silently. Coverage does not change findings, severity or exit codes, and ignore rules never hide it.
 - **Verdict and severity cap.** Each finding has a `verdict` derived from `confidence` (`strong`, `probable`, `needs_review`; never "confirmed"). `findings.cap_by_confidence` runs in the project scan and lowers a low-confidence `high`/`critical` finding to `medium` ("severity requires impact"). Give a new heuristic rule an honest `confidence`; do not use `high` severity with `low` confidence.
 - **The JSON report has a schema** (`schema.py`, `docs/report-schema.json`, `report_schema` = `agentlatch.report/1`). A change to the JSON shape updates the schema, regenerates the file, and bumps the version in the name when it breaks readers. `tests/test_report_schema.py` validates real reports against it.
