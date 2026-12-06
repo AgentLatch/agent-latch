@@ -7,28 +7,29 @@ A gate is a security outcome AgentLatch checks for, such as "destructive actions
 - Gate IDs are `ALRnn`. New static detectors are named `ALRnn-Snn` and new runtime detectors `ALRnn-Rnn`.
 - Existing detectors keep their IDs. Reports show them short with their gate, for example `PRM001 (ALR01)`. SARIF `ruleId` and JSON `rule_id` keep the full ID (`AGENTLATCH-PRM001`), and suppressions accept either form.
 - `partial` means the gate has some checks, not that the outcome is fully verified. `no checks yet` means AgentLatch has no detector for it. A gate without findings is not a guarantee.
+- Tier `free` ships in this package. A `pro` gate is installed as a separate plugin package (entry-point group `agent_latch.gates`, see [gate-plugins.md](gate-plugins.md)). Every gate is `free` today.
 
 ## Gates and frameworks
 
-| Gate | Name | Outcome | Detectors | OWASP Agentic | EU AI Act | Status |
-|---|---|---|---|---|---|---|
-| `ALR01` | Prompt integrity | System prompts carry no injected instructions or raw user input | `PRM001`, `PRM002`, `ALR01-S01` | `ASI01` | Art. 15 | partial |
-| `ALR02` | Tool definition integrity | Tool definitions are pinned and changes are detected | `ALR02-001`, `ALR02-002`, `ALR02-003` | `ASI02`, `ASI04` | Art. 15 | preview (runtime) |
-| `ALR03` | Tool and agent endpoint trust | Remote tools, MCP servers and peer agents are identified and authenticated | `MAN003`, `ALR03-S01`, `ALR03-001`, `ALR03-002`, `ALR03-003` | `ASI02`, `ASI03`, `ASI04`, `ASI07` | Art. 15 | partial |
-| `ALR04` | Tool schema injection | Tool definitions contain no instruction-like or hidden content | `ALR04-001`, `ALR04-002`, `ALR04-003`, `ALR04-004`, `ALR04-005`, `ALR04-006`, `ALR04-007`, `ALR04-008`, `ALR04-009`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03` | `ASI01`, `ASI02`, `ASI04` | Art. 15 | preview (runtime) |
-| `ALR05` | Untrusted content isolation | Web, HTTP and tool output reaches the model fenced as data | `AG003`, `ALR05-R01`, `ALR05-R02`, `ALR05-R03` | `ASI01` | Art. 15 | partial |
-| `ALR06` | Code execution containment | No unsandboxed eval, shell or model-driven code execution | `PY001`, `PY002`, `AG002`, `ALR06-S01`, `ALR06-S02` | `ASI02`, `ASI05` | Art. 15 | partial |
-| `ALR07` | Least-privilege tools | Tools and delegation are scoped, not wildcard or unrestricted | `AG001`, `AG005`, `MAN002` | `ASI02`, `ASI03`, `ASI05` | Art. 15 | partial |
-| `ALR08` | Bounded execution | Agent loops and recursion have effective limits | `AG007`, `ALR08-S01`, `ALR08-S02` | `ASI08` | Art. 15 | partial |
-| `ALR09` | Human approval for sensitive actions | Destructive or outward-facing actions need human approval | `AG004`, `AG006`, `MAN001` | `ASI02`, `ASI03`, `ASI05`, `ASI09` | Art. 14 | partial |
-| `ALR10` | Secret hygiene | No credentials in source, config or prompts | `SEC001`, `ALR10-R01`, `ALR10-R02` | `ASI03`, `ASI04` | Art. 15 | partial |
-| `ALR11` | Dependency integrity | Pinned dependencies have no known advisories | `DEP001`, `ALR11-S01` | `ASI04` | Art. 15 | partial |
-| `ALR12` | Secure transport | TLS is verified and agent or tool traffic does not use plain HTTP | `PY003`, `ALR12-S01` | `ASI02`, `ASI07` | Art. 15 | partial |
-| `ALR13` | Memory and context integrity | Untrusted content is not written to agent memory or vector stores | `ALR13-S01`, `ALR13-S02` | `ASI06` | Art. 15 | partial |
-| `ALR14` | Rogue agent containment | Agents cannot modify their own prompts or config, or spawn agents without limits | `ALR14-S01`, `ALR14-S02`, `ALR14-S03` | `ASI10` | Art. 14, Art. 15 | partial |
-| `ALR15` | Tamper-evident audit trail | The record of what the agent did cannot be altered, deleted or rebuilt unnoticed | `ALR15-R01`, `ALR15-R02` | `ASI10` | Art. 12, Art. 15 | preview (runtime) |
-| `ALR16` | Package installation integrity | Tool-invoked package installs use trusted sources and fixed versions | `ALR16-001`, `ALR16-002`, `ALR16-003`, `ALR16-004` | `ASI04`, `ASI05` | Art. 15 | preview (runtime) |
-| `ALR17` | Tool argument scoping | Tool arguments cannot reach internal network addresses or files outside the tool's scope | `ALR17-S01`, `ALR17-S02`, `ALR17-R01`, `ALR17-R02` | `ASI02`, `ASI03` | Art. 15 | partial |
+| Gate | Name | Outcome | Detectors | OWASP Agentic | EU AI Act | Status | Tier |
+|---|---|---|---|---|---|---|---|
+| `ALR01` | Prompt integrity | System prompts carry no injected instructions or raw user input | `PRM001`, `PRM002`, `ALR01-S01` | `ASI01` | Art. 15 | partial | free |
+| `ALR02` | Tool definition integrity | Tool definitions are pinned and changes are detected | `ALR02-001`, `ALR02-002`, `ALR02-003` | `ASI02`, `ASI04` | Art. 15 | preview (runtime) | free |
+| `ALR03` | Tool and agent endpoint trust | Remote tools, MCP servers and peer agents are identified and authenticated | `MAN003`, `ALR03-S01`, `ALR03-001`, `ALR03-002`, `ALR03-003` | `ASI02`, `ASI03`, `ASI04`, `ASI07` | Art. 15 | partial | free |
+| `ALR04` | Tool schema injection | Tool definitions contain no instruction-like or hidden content | `ALR04-001`, `ALR04-002`, `ALR04-003`, `ALR04-004`, `ALR04-005`, `ALR04-006`, `ALR04-007`, `ALR04-008`, `ALR04-009`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03` | `ASI01`, `ASI02`, `ASI04` | Art. 15 | preview (runtime) | free |
+| `ALR05` | Untrusted content isolation | Web, HTTP and tool output reaches the model fenced as data | `AG003`, `ALR05-R01`, `ALR05-R02`, `ALR05-R03` | `ASI01` | Art. 15 | partial | free |
+| `ALR06` | Code execution containment | No unsandboxed eval, shell or model-driven code execution | `PY001`, `PY002`, `AG002`, `ALR06-S01`, `ALR06-S02` | `ASI02`, `ASI05` | Art. 15 | partial | free |
+| `ALR07` | Least-privilege tools | Tools and delegation are scoped, not wildcard or unrestricted | `AG001`, `AG005`, `MAN002` | `ASI02`, `ASI03`, `ASI05` | Art. 15 | partial | free |
+| `ALR08` | Bounded execution | Agent loops and recursion have effective limits | `AG007`, `ALR08-S01`, `ALR08-S02` | `ASI08` | Art. 15 | partial | free |
+| `ALR09` | Human approval for sensitive actions | Destructive or outward-facing actions need human approval | `AG004`, `AG006`, `MAN001` | `ASI02`, `ASI03`, `ASI05`, `ASI09` | Art. 14 | partial | free |
+| `ALR10` | Secret hygiene | No credentials in source, config or prompts | `SEC001`, `ALR10-R01`, `ALR10-R02` | `ASI03`, `ASI04` | Art. 15 | partial | free |
+| `ALR11` | Dependency integrity | Pinned dependencies have no known advisories | `DEP001`, `ALR11-S01` | `ASI04` | Art. 15 | partial | free |
+| `ALR12` | Secure transport | TLS is verified and agent or tool traffic does not use plain HTTP | `PY003`, `ALR12-S01` | `ASI02`, `ASI07` | Art. 15 | partial | free |
+| `ALR13` | Memory and context integrity | Untrusted content is not written to agent memory or vector stores | `ALR13-S01`, `ALR13-S02` | `ASI06` | Art. 15 | partial | free |
+| `ALR14` | Rogue agent containment | Agents cannot modify their own prompts or config, or spawn agents without limits | `ALR14-S01`, `ALR14-S02`, `ALR14-S03` | `ASI10` | Art. 14, Art. 15 | partial | free |
+| `ALR15` | Tamper-evident audit trail | The record of what the agent did cannot be altered, deleted or rebuilt unnoticed | `ALR15-R01`, `ALR15-R02` | `ASI10` | Art. 12, Art. 15 | preview (runtime) | free |
+| `ALR16` | Package installation integrity | Tool-invoked package installs use trusted sources and fixed versions | `ALR16-001`, `ALR16-002`, `ALR16-003`, `ALR16-004` | `ASI04`, `ASI05` | Art. 15 | preview (runtime) | free |
+| `ALR17` | Tool argument scoping | Tool arguments cannot reach internal network addresses or files outside the tool's scope | `ALR17-S01`, `ALR17-S02`, `ALR17-R01`, `ALR17-R02` | `ASI02`, `ASI03` | Art. 15 | partial | free |
 
 ## Detectors
 

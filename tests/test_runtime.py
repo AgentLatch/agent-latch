@@ -420,7 +420,7 @@ def test_a_failing_import_is_a_warning_not_an_error(
     def broken(*_args, **_kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(autoimport, "discover_gates", broken)
+    monkeypatch.setattr(autoimport, "discover_gates_with_status", broken)
     assert main(["proxy", "--log-dir", str(tmp_path), "--name", "s", "--", "python", "s.py"]) == 0
     err = capsys.readouterr().err
     assert "could not import this run automatically (RuntimeError: boom)" in err

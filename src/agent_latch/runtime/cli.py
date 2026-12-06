@@ -23,11 +23,13 @@ from agent_latch.runtime.connectors import (
     load_connectors,
     parse_connector_settings,
 )
+from agent_latch.runtime.gate_api import GATE_API
+from agent_latch.runtime.gate_coverage import build_coverage
 from agent_latch.runtime.importer import (
     RuntimeLogImporter,
-    discover_gates,
+    discover_gates_with_status,
     load_policy,
-    unknown_policy_keys,
+    policy_key_warnings,
 )
 from agent_latch.runtime.ledger import (
     Ledger,
@@ -89,6 +91,7 @@ _EPILOG = """\
   [cyan]agent-latch-runtime anchor --database events.db --to ~/offbox/store-anchors.jsonl[/cyan]
   [cyan]agent-latch-runtime import-logs --connector pg=postgres --connector-option pg.dsn=env:PG_DSN[/cyan]
   [cyan]agent-latch-runtime connectors[/cyan]   (list installed connector types; nothing is loaded)
+  [cyan]agent-latch-runtime gates[/cyan]   (list built-in and plugin gates and their state; none is run)
   [cyan]agent-latch-runtime demo[/cyan]   (try it with a synthetic server, no setup)
 
 In an MCP config, put [cyan]agent-latch-runtime[/cyan] as the command and move the real server
@@ -289,6 +292,11 @@ def _parser() -> argparse.ArgumentParser:
         " the command line override it. Trusted configuration: never a file from the monitored"
         " project",
     )
+    importer.add_argument(
+        "--no-plugin-gates", action="store_true",
+        help="run the built-in gates only: no gate plugin (agent_latch.gates entry point) is"
+        " imported, and the gate coverage records them as disabled by operator",
+    )
     importer.add_argument("--run-id", help="run id for the events (default: hash of first trace line)")
     importer.add_argument(
         "--once", action="store_true",
@@ -301,6 +309,18 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "List the connector types installed in this Python environment, with the package and"
             " version that provides each. No connector is imported or started."
+        ),
+    )
+
+    commands.add_parser(
+        "gates",
+        help="list the built-in and plugin gates and their state (no gate is run)",
+        description=(
+            "List every runtime gate: the built-in ones and those installed as plugins (the"
+            " 'agent_latch.gates' entry point in this Python environment), with the package that"
+            " provides each, its GATE_API and whether it would run. Plugins are imported to read"
+            " their contract, but no gate's evaluate() is called. Exits 2 when two gates share an"
+            " ID."
         ),
     )
 
@@ -768,9 +788,11 @@ def _import_logs(args: argparse.Namespace) -> int:
                 directory,
             )
         policy = load_policy(args.policy) if args.policy else None
+        # Before any output file exists: two gates with one ID exit 2 here.
+        gates, statuses = discover_gates_with_status(policy, plugins=not args.no_plugin_gates)
         if policy:
-            for key in unknown_policy_keys(policy):
-                print(f"warning: policy key {key!r} is not read by any gate (typo?)", file=sys.stderr)
+            for message in policy_key_warnings(policy, statuses):
+                print(message, file=sys.stderr)
         # What the monitored process writes: the log folder, and each output with its folder (a
         # name without a suffix, or one not created yet, still protects its parent). The operator's
         # policy file is trusted configuration, so a baseline may sit beside it.
@@ -778,7 +800,6 @@ def _import_logs(args: argparse.Namespace) -> int:
         _check_baseline_location(policy, [
             directory, *written,
         ], protected_directories=[path.resolve().parent for path in written if path])
-        gates = discover_gates(policy)
         store = SQLiteEventStore(args.database) if args.database else None
         importer = RuntimeLogImporter(
             trace,
@@ -794,6 +815,9 @@ def _import_logs(args: argparse.Namespace) -> int:
             connector_dir=directory,
             run_id=args.run_id,
             follow=not args.once,
+            gate_statuses=statuses,
+            plugin_gates=not args.no_plugin_gates,
+            coverage_out=sys.stderr,
         )
         print(
             f"agent-latch-runtime: importing {trace} into {events_csv}"
@@ -890,6 +914,36 @@ def _print_candidate(document: dict) -> None:
         print(f"server {safe_text(label, 200)}: {entry.get('tool_count')} tool(s)", file=sys.stderr)
         for name, digest in entry.get("tools", {}).items():
             print(f"  {safe_text(name, 200)}  {digest[:16]}", file=sys.stderr)
+
+
+def _gates(args: argparse.Namespace) -> int:
+    """Run ``gates``: list every gate and its state. Loads plugins but never calls evaluate()."""
+    logging.basicConfig(level=logging.WARNING, format="%(message)s", stream=sys.stderr)
+    try:
+        _, statuses = discover_gates_with_status(None)
+    except (ImportError, ValueError) as error:
+        print(f"agent-latch-runtime: gates: {error}", file=sys.stderr)
+        return 2
+    rows = [("GATE", "SOURCE", "PACKAGE", "GATE_API", "STATE")]
+    for entry in build_coverage(statuses, {}, {})["gates"]:
+        state = "loaded" if entry["state"] == "ran" else entry["state"]
+        if entry["detail"] and entry["state"] != "ran":
+            state += f": {safe_text(entry['detail'], 200)}"
+        package = " ".join(part for part in (entry["package"], entry["version"]) if part) or "-"
+        api = "-" if entry["gate_api"] is None else str(entry["gate_api"])
+        rows.append((
+            safe_text(entry["gate_id"], 40), entry["source"], safe_text(package, 140), api, state,
+        ))
+    widths = [max(len(row[i]) for row in rows) for i in range(4)]
+    for row in rows:
+        print("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row[:4])) + "  " + row[4])
+    plugins = sum(status.source == "plugin" for status in statuses)
+    print(
+        f"\n{len(statuses)} gate(s), {plugins} from plugins; this core supports GATE_API"
+        f" {GATE_API}. Plugins come from this Python environment's 'agent_latch.gates' entry"
+        " points; import-logs --no-plugin-gates runs the built-in gates only."
+    )
+    return 0
 
 
 def _connectors(args: argparse.Namespace) -> int:
@@ -1181,6 +1235,8 @@ def main(argv: list[str] | None = None) -> int:
         return _proxy(args)
     if args.subcommand == "import-logs":
         return _import_logs(args)
+    if args.subcommand == "gates":
+        return _gates(args)
     if args.subcommand == "connectors":
         return _connectors(args)
     if args.subcommand == "verify":

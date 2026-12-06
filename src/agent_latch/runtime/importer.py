@@ -32,19 +32,40 @@ import json
 import logging
 import os
 import pkgutil
+import re
 import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 
+from agent_latch import __version__
 from agent_latch.runtime.connectors import (
     ConnectorDeliveryError,
     ConnectorRunner,
     LoadedConnector,
     rejected_path_for,
+)
+from agent_latch.runtime.gate_api import (
+    ENTRY_POINT_GROUP,
+    GATE_API,
+    SOURCE_BUILT_IN,
+    SOURCE_PLUGIN,
+    STATE_DISABLED,
+    STATE_LOADED,
+    STATE_SKIPPED,
+    STATE_UNAVAILABLE,
+    GateDisabled,
+    GateStatus,
+)
+from agent_latch.runtime.gate_coverage import (
+    build_coverage,
+    coverage_path_for,
+    format_coverage_lines,
+    write_coverage,
 )
 from agent_latch.runtime.ledger.anchor import Anchor, AnchorError, point_for
 from agent_latch.runtime.ledger.canonical import dumps
@@ -71,6 +92,7 @@ from agent_latch.runtime.normalizer import (
     run_id_for,
     trace_key,
 )
+from agent_latch.runtime.redact import mask_secrets, safe_text
 from agent_latch.runtime.store_check import STORE_ORDER, UNSEALED_GATE_ID, unsealed_result
 from agent_latch.runtime.trace import summarize_record
 
@@ -83,6 +105,8 @@ EVENT_COLUMNS = (
 )
 # A spreadsheet runs a cell that starts with one of these as a formula.
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+# One gate result is one CSV cell; the report reads cells up to the csv module's 128 KiB limit.
+MAX_RESULT_CHARS = 100_000
 POLL_INTERVAL_SECONDS = 0.1
 SARIF_REFRESH_SECONDS = 5.0
 # With --anchor, new seals are published at most this often while following, and once at the end.
@@ -145,6 +169,22 @@ EventStore = EventWriter
 class GatePlugin:
     gate_id: str
     evaluate: Callable[[dict[str, Any]], Mapping[str, Any]]
+    source: str = SOURCE_BUILT_IN
+    policy_keys: tuple[str, ...] = ()
+
+
+# The package that ships the built-in gates, as `agent-latch-runtime gates` shows it.
+BUILT_IN_PACKAGE = "agentlatch-security"
+# A plugin's GATE_ID ends up in CSV rows, SARIF and the terminal, so it is kept short and plain.
+_PLUGIN_GATE_ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
+# IDs the core itself writes rows under; no gate module may take them.
+RESERVED_GATE_IDS = frozenset({UNSEALED_GATE_ID})
+_DETAIL_CHARS = 200
+OPERATOR_DISABLED = "--no-plugin-gates"
+
+
+class _ContractError(Exception):
+    """A gate module that does not meet the contract in ``gate_api``."""
 
 
 MAX_POLICY_BYTES = 256 * 1024
@@ -173,52 +213,297 @@ def load_policy(path: Path) -> dict[str, Any]:
     return data
 
 
-def unknown_policy_keys(policy: Mapping[str, Any]) -> list[str]:
-    """Top-level policy keys that no installed gate reads, sorted.
-
-    Each gate lists the keys it reads in ``POLICY_KEYS``. A typo such as ``allowed_secret_tool``
-    would otherwise do nothing and say nothing.
-    """
-    package = importlib.import_module("agent_latch.gates")
-    known: set[str] = set()
-    for module_info in pkgutil.iter_modules(getattr(package, "__path__", [])):
-        if module_info.name.startswith("_"):
-            continue
-        module = importlib.import_module(f"{package.__name__}.{module_info.name}")
-        known.update(getattr(module, "POLICY_KEYS", ()))
-    return sorted(str(key) for key in policy if key not in known)
+def _plugin_entry_points() -> list[EntryPoint]:
+    """Every ``agent_latch.gates`` entry point in the operator's environment (patched in tests)."""
+    return list(entry_points(group=ENTRY_POINT_GROUP))
 
 
-def discover_gates(policy: Mapping[str, Any] | None = None) -> list[GatePlugin]:
-    """Load gate modules from ``agent_latch.gates`` in deterministic order.
+def _plain(text: str, limit: int = _DETAIL_CHARS) -> str:
+    """Plugin-supplied text made safe to show: first line, secrets masked, controls escaped."""
+    first = text.strip().splitlines()[0] if text.strip() else ""
+    return safe_text(mask_secrets(first), limit)
 
-    ``policy`` (trusted operator configuration, see ``load_policy``) is handed to every gate whose
-    ``evaluate`` accepts a ``policy`` keyword.
-    """
+
+def _short_error(error: BaseException) -> str:
+    """Exception type and a short message, never a traceback."""
+    message = _plain(str(error), 160)
+    return f"{type(error).__name__}: {message}" if message else type(error).__name__
+
+
+def _catalog_name(gate_id: str) -> str:
+    from agent_latch.catalog import GATES_BY_ID
+
+    found = GATES_BY_ID.get(gate_id)
+    return found.name if found else ""
+
+
+def _read_contract(
+    obj: Any, *, plugin: bool
+) -> tuple[str, Callable[..., Any], tuple[str, ...], int]:
+    """``(GATE_ID, evaluate, POLICY_KEYS, GATE_API)`` from a gate module; raises _ContractError."""
+    gate_id = getattr(obj, "GATE_ID", None)
+    evaluate = getattr(obj, "evaluate", None)
+    if not isinstance(gate_id, str) or not gate_id.strip() or not callable(evaluate):
+        raise _ContractError("must define non-empty GATE_ID and evaluate(event)")
+    if plugin and not _PLUGIN_GATE_ID.fullmatch(gate_id):
+        raise _ContractError(
+            "GATE_ID must be 1 to 32 letters, digits, '-' or '_', starting with a letter"
+        )
+    api = getattr(obj, "GATE_API", None)
+    if api is None and plugin:
+        raise _ContractError(f"no GATE_API; this core supports GATE_API {GATE_API}")
+    if api is not None and (type(api) is not int or api != GATE_API):
+        raise _ContractError(f"GATE_API {_plain(repr(api), 40)}, core supports {GATE_API}")
+    keys = getattr(obj, "POLICY_KEYS", ())
+    if isinstance(keys, str | bytes) or not isinstance(keys, tuple | list | set | frozenset):
+        raise _ContractError("POLICY_KEYS must be a tuple of strings")
+    if not all(isinstance(key, str) for key in keys):
+        raise _ContractError("POLICY_KEYS must be a tuple of strings")
+    return gate_id, evaluate, tuple(sorted(keys)) if isinstance(keys, set | frozenset) else tuple(keys), GATE_API
+
+
+def _availability(obj: Any) -> tuple[str, str]:
+    """``("ready", "")`` or ``("unavailable", reason)``; raises _ContractError on a bad answer."""
+    hook = getattr(obj, "availability", None)
+    if hook is None:
+        return "ready", ""
+    if not callable(hook):
+        raise _ContractError("availability must be a function")
+    answer = hook()
+    if (
+        not isinstance(answer, tuple) or len(answer) != 2
+        or not all(isinstance(part, str) for part in answer)
+        or answer[0] not in ("ready", "unavailable")
+    ):
+        raise _ContractError('availability() must return ("ready", "") or ("unavailable", reason)')
+    return answer[0], _plain(answer[1])
+
+
+def _bind_policy(
+    evaluate: Callable[..., Any], policy: Mapping[str, Any] | None
+) -> Callable[..., Any]:
+    if policy is None:
+        return evaluate
+    try:
+        accepts = "policy" in inspect.signature(evaluate).parameters
+    except (TypeError, ValueError):
+        accepts = False
+    return functools.partial(evaluate, policy=policy) if accepts else evaluate
+
+
+def _dist(entry: EntryPoint) -> tuple[str, str]:
+    dist = getattr(entry, "dist", None)
+    name = getattr(dist, "name", None) or "unknown package"
+    version = getattr(dist, "version", None) or "unknown"
+    return safe_text(str(name), 100), safe_text(str(version), 40)
+
+
+def _warn_skipped(entry: EntryPoint, package: str, reason: str) -> None:
+    log.warning(
+        "agent-latch-runtime: gate plugin %r from %s not loaded: %s",
+        safe_text(entry.name, 64), package, reason,
+    )
+
+
+def _built_in_gates(
+    policy: Mapping[str, Any] | None,
+) -> tuple[list[GatePlugin], list[GateStatus]]:
     package = importlib.import_module("agent_latch.gates")
     package_path = getattr(package, "__path__", None)
     if package_path is None:
         raise ValueError("agent_latch.gates is not a package")
-
     plugins: list[GatePlugin] = []
+    statuses: list[GateStatus] = []
     for module_info in sorted(pkgutil.iter_modules(package_path), key=lambda item: item.name):
         if module_info.name.startswith("_"):
             continue
         module = importlib.import_module(f"{package.__name__}.{module_info.name}")
-        gate_id = getattr(module, "GATE_ID", None)
-        evaluate = getattr(module, "evaluate", None)
-        if not isinstance(gate_id, str) or not gate_id.strip() or not callable(evaluate):
+        try:
+            gate_id, evaluate, keys, api = _read_contract(module, plugin=False)
+            state, reason = _availability(module)
+        except _ContractError as error:
+            raise ValueError(f"gate module {module.__name__} {error}") from None
+        except Exception as error:  # noqa: BLE001 - a built-in problem stops the run, as before
             raise ValueError(
-                f"gate module {module.__name__} must define non-empty GATE_ID and evaluate(event)"
-            )
-        if policy is not None and "policy" in inspect.signature(evaluate).parameters:
-            evaluate = functools.partial(evaluate, policy=policy)
-        plugins.append(GatePlugin(gate_id=gate_id, evaluate=evaluate))
+                f"gate module {module.__name__} availability() failed ({_short_error(error)})"
+            ) from None
+        status = GateStatus(
+            gate_id=gate_id, name=_catalog_name(gate_id), source=SOURCE_BUILT_IN,
+            state=STATE_LOADED if state == "ready" else STATE_UNAVAILABLE,
+            version=__version__, detail=reason, package=BUILT_IN_PACKAGE, api=api,
+            entry_point=module.__name__, policy_keys=keys,
+        )
+        statuses.append(status)
+        if status.state == STATE_LOADED:
+            plugins.append(GatePlugin(gate_id, _bind_policy(evaluate, policy), SOURCE_BUILT_IN, keys))
+    return plugins, statuses
 
-    ids = [plugin.gate_id for plugin in plugins]
-    if len(ids) != len(set(ids)):
-        raise ValueError("gate plugin GATE_ID values must be unique")
-    return plugins
+
+def _plugin_gates(
+    policy: Mapping[str, Any] | None, *, enabled: bool
+) -> tuple[list[GatePlugin], list[GateStatus]]:
+    """Gates from ``agent_latch.gates`` entry points. A problem skips that plugin with a warning."""
+    try:
+        found = _plugin_entry_points()
+    except Exception as error:  # noqa: BLE001 - a broken environment must not stop the built-ins
+        log.warning(
+            "agent-latch-runtime: could not list gate plugins (%s)", _short_error(error)
+        )
+        return [], []
+    found = sorted(found, key=lambda entry: (entry.name, _dist(entry)))
+    plugins: list[GatePlugin] = []
+    statuses: list[GateStatus] = []
+    for entry in found:
+        package, version = _dist(entry)
+        name = safe_text(entry.name, 64)
+        base = {
+            "gate_id": name, "name": "", "source": SOURCE_PLUGIN, "version": version,
+            "package": package, "entry_point": name,
+        }
+        if not enabled:
+            statuses.append(GateStatus(state=STATE_DISABLED, detail=OPERATOR_DISABLED, **base))
+            continue
+        try:
+            obj = entry.load()
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - skip it, keep the others
+            reason = f"import failed ({_short_error(error)})"
+            _warn_skipped(entry, package, reason)
+            statuses.append(GateStatus(state=STATE_SKIPPED, detail=reason, **base))
+            continue
+        declared = getattr(obj, "GATE_ID", None)
+        if isinstance(declared, str) and _PLUGIN_GATE_ID.fullmatch(declared):
+            base["gate_id"] = declared
+            base["name"] = safe_text(str(getattr(obj, "GATE_NAME", "") or ""), 80) or _catalog_name(
+                declared
+            )
+        try:
+            gate_id, evaluate, keys, api = _read_contract(obj, plugin=True)
+        except _ContractError as error:
+            _warn_skipped(entry, package, str(error))
+            statuses.append(GateStatus(state=STATE_SKIPPED, detail=str(error), **base))
+            continue
+        try:
+            state, reason = _availability(obj)
+        except _ContractError as error:
+            _warn_skipped(entry, package, str(error))
+            statuses.append(
+                GateStatus(state=STATE_SKIPPED, detail=str(error), api=api, **base)
+            )
+            continue
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - skip it, keep the others
+            reason = f"availability() failed ({_short_error(error)})"
+            _warn_skipped(entry, package, reason)
+            statuses.append(GateStatus(state=STATE_SKIPPED, detail=reason, api=api, **base))
+            continue
+        if state != "ready":
+            # Not a load failure: the gate is installed but says it cannot run (no license, say).
+            statuses.append(GateStatus(
+                state=STATE_UNAVAILABLE, detail=reason or "unavailable", api=api,
+                policy_keys=keys, **base,
+            ))
+            continue
+        statuses.append(GateStatus(state=STATE_LOADED, api=api, policy_keys=keys, **base))
+        plugins.append(GatePlugin(gate_id, _bind_policy(evaluate, policy), SOURCE_PLUGIN, keys))
+    return plugins, statuses
+
+
+def _refuse_duplicates(statuses: Sequence[GateStatus]) -> None:
+    """Two gates with one ID would write indistinguishable rows: never pick one."""
+    owners: dict[str, GateStatus] = {}
+    for status in statuses:
+        if status.state not in (STATE_LOADED, STATE_UNAVAILABLE):
+            continue
+        key = status.gate_id.upper()  # alr10 beside ALR10 would be one gate to a reader
+        if key in RESERVED_GATE_IDS:
+            raise ValueError(
+                f"gate ID {status.gate_id!r} from {_owner(status)} is reserved by the core;"
+                " uninstall that package"
+            )
+        if key in owners:
+            raise ValueError(
+                f"gate ID {status.gate_id!r} is provided by both {_owner(owners[key])}"
+                f" and {_owner(status)}; uninstall one of them (a built-in gate cannot be"
+                " uninstalled, so rename the plugin's GATE_ID)"
+            )
+        owners[key] = status
+
+
+def _owner(status: GateStatus) -> str:
+    if status.source == SOURCE_BUILT_IN:
+        return f"the built-in module {status.entry_point}"
+    return f"plugin {status.entry_point!r} ({status.package} {status.version})"
+
+
+def discover_gates_with_status(
+    policy: Mapping[str, Any] | None = None, *, plugins: bool = True
+) -> tuple[list[GatePlugin], list[GateStatus]]:
+    """Load the gates and say what happened to each one.
+
+    Built-in gates come first, by module name, then plugins from the ``agent_latch.gates``
+    entry-point group, by entry-point name. A built-in problem raises ``ValueError``. A plugin that
+    cannot be imported, misses the contract or declares another ``GATE_API`` is skipped with one
+    warning and listed with state ``skipped``. A gate whose ``availability()`` says
+    ``unavailable`` is listed but not run. ``plugins=False`` (``--no-plugin-gates``) imports no
+    plugin and lists each as ``disabled``. The same ``GATE_ID`` twice raises ``ValueError``.
+
+    ``policy`` (trusted operator configuration, see ``load_policy``) is handed to every gate whose
+    ``evaluate`` accepts a ``policy`` keyword.
+    """
+    built_in, built_in_statuses = _built_in_gates(policy)
+    extra, extra_statuses = _plugin_gates(policy, enabled=plugins)
+    statuses = [*built_in_statuses, *extra_statuses]
+    _refuse_duplicates(statuses)
+    return [*built_in, *extra], statuses
+
+
+def discover_gates(policy: Mapping[str, Any] | None = None) -> list[GatePlugin]:
+    """The gates to run, built-in then plugins; see ``discover_gates_with_status``."""
+    return discover_gates_with_status(policy)[0]
+
+
+def unknown_policy_keys(
+    policy: Mapping[str, Any], statuses: Sequence[GateStatus] | None = None
+) -> list[str]:
+    """Top-level policy keys that no installed gate reads, sorted.
+
+    Each gate lists the keys it reads in ``POLICY_KEYS``; plugin gates count too, including one
+    that is installed but unavailable. A typo such as ``allowed_secret_tool`` would otherwise do
+    nothing and say nothing.
+    """
+    if statuses is None:
+        statuses = discover_gates_with_status(None)[1]
+    known: set[str] = set()
+    for status in statuses:
+        known.update(status.policy_keys)
+    return sorted(str(key) for key in policy if key not in known)
+
+
+def policy_key_warnings(
+    policy: Mapping[str, Any], statuses: Sequence[GateStatus]
+) -> list[str]:
+    """One warning per policy key no installed gate reads.
+
+    A key that a ``pro`` catalog gate reads, while no plugin provides that gate, says so instead
+    of suggesting a typo.
+    """
+    from agent_latch.catalog import GATES
+
+    installed = {s.gate_id for s in statuses if s.state in (STATE_LOADED, STATE_UNAVAILABLE)}
+    messages = []
+    for key in unknown_policy_keys(policy, statuses):
+        owners = [
+            gate.id for gate in GATES
+            if gate.tier == "pro" and key in gate.policy_keys and gate.id not in installed
+        ]
+        shown = safe_text(key, 80)
+        if owners:
+            messages.append(
+                f"warning: policy key {shown!r} belongs to {', '.join(owners)}, which is not"
+                " installed"
+            )
+        else:
+            messages.append(f"warning: policy key {shown!r} is not read by any gate (typo?)")
+    return messages
 
 
 class _LineTail:
@@ -313,9 +598,19 @@ class RuntimeLogImporter:
         follow: bool = True,
         poll_interval: float = POLL_INTERVAL_SECONDS,
         payload_grace: float = PAYLOAD_GRACE_SECONDS,
+        gate_statuses: Sequence[GateStatus] | None = None,
+        plugin_gates: bool = True,
+        coverage_out: TextIO | None = None,
     ) -> None:
         """Set up the importer. ``store`` and ``anchor`` are optional, and an anchor needs a
         store.
+
+        ``gate_statuses`` is what ``discover_gates_with_status`` found. With it, the importer
+        records the gate coverage (which gates ran, and why any did not) in
+        ``gate-coverage.json`` beside ``output_csv`` and prints a short summary to
+        ``coverage_out`` (default: ``summary``). ``import-logs``, ``demo`` and the proxy's
+        automatic import always pass it; without it nothing about coverage is written or printed.
+        ``plugin_gates=False`` records that the operator turned plugins off.
         """
         if poll_interval <= 0:
             raise ValueError("poll_interval must be greater than zero")
@@ -334,10 +629,14 @@ class RuntimeLogImporter:
         ]
         # Next to the gate-results CSV, and written on every run so the file always exists.
         sarif_path = output_csv.with_suffix(".sarif") if output_csv is not None else None
+        coverage_path = (
+            coverage_path_for(output_csv)
+            if output_csv is not None and gate_statuses is not None else None
+        )
         paths = [
             p for p in (
-                trace_path, payloads_path, output_csv, sarif_path, events_csv, normalized_path,
-                store_path, anchor_path, *connector_paths,
+                trace_path, payloads_path, output_csv, sarif_path, coverage_path, events_csv,
+                normalized_path, store_path, anchor_path, *connector_paths,
             ) if p
         ]
         if len({p.resolve() for p in paths}) != len(paths):
@@ -346,12 +645,29 @@ class RuntimeLogImporter:
         self.payloads_path = payloads_path
         self.output_csv = output_csv
         self.sarif_path = sarif_path
+        self.coverage_path = coverage_path
         self.events_csv = events_csv
         self.normalized_path = normalized_path
         self.summary = summary
         self.store = store
         self.anchor = anchor
         self.gates = list(gates)
+        self._coverage_on = gate_statuses is not None
+        if gate_statuses is None:
+            gate_statuses = [
+                GateStatus(
+                    gate_id=gate.gate_id, name=_catalog_name(gate.gate_id),
+                    source=getattr(gate, "source", SOURCE_BUILT_IN), state=STATE_LOADED,
+                )
+                for gate in self.gates
+            ]
+        self._gate_statuses = list(gate_statuses)
+        self._plugin_gates = plugin_gates
+        self.coverage_out = coverage_out
+        self._gate_events: dict[str, int] = {gate.gate_id: 0 for gate in self.gates}
+        # Gates that raised GateDisabled, with their (masked, shortened) reason.
+        self._gate_disabled: dict[str, str] = {}
+        self._gate_errors: dict[str, int] = {}
         # Connectors are an extra list of destinations. The store above keeps its own waiting list
         # and retry path, and nothing here changes it.
         self._runners = [
@@ -397,10 +713,18 @@ class RuntimeLogImporter:
         """Ask a following importer to finish its current pass and return."""
         self._stop.set()
 
+    def coverage(self) -> dict[str, Any]:
+        """The gate coverage so far: which gates ran, and why any did not."""
+        return build_coverage(
+            self._gate_statuses, self._gate_events, self._gate_disabled, self._gate_errors,
+            plugin_gates=self._plugin_gates,
+        )
+
     def run(self) -> None:
         """Follow or process the logs, saving events and publishing anchors, and always close the
         outputs.
         """
+        finished = False
         try:
             self._open_outputs()
             if not (
@@ -437,12 +761,18 @@ class RuntimeLogImporter:
             else:
                 self._finish()
                 self._publish(force=True)
+            finished = True
         except KeyboardInterrupt:
             self._publish_after_interrupt()
+            finished = True  # Ctrl+C is how a following import ends
             raise
         finally:
             self._close()
+            if finished:  # an aborted run (a refused store, say) has no coverage to record
+                self._write_coverage()
             self._write_sarif()
+            if finished:
+                self._print_coverage()
         if not self.follow:
             self._raise_connector_problems()
 
@@ -458,8 +788,29 @@ class RuntimeLogImporter:
             return
         self._sarif_stale = True
         if idle or now - self._sarif_at >= SARIF_REFRESH_SECONDS:
+            self._write_coverage()
             self._write_sarif()
             self._sarif_stale, self._sarif_at = False, now
+
+    def _write_coverage(self) -> None:
+        """Write gate-coverage.json beside the gate-results CSV. A failure only warns."""
+        if self.coverage_path is None:
+            return
+        try:
+            write_coverage(self.coverage_path, self.coverage())
+        except OSError as error:
+            log.warning("agent-latch-runtime: could not write %s: %s", self.coverage_path, error)
+
+    def _print_coverage(self) -> None:
+        out = self.coverage_out if self.coverage_out is not None else self.summary
+        if out is None or not self._coverage_on:
+            return
+        try:
+            for line in format_coverage_lines(self.coverage()):
+                out.write(f"agent-latch-runtime: {line}\n")
+            out.flush()
+        except (OSError, ValueError):
+            pass  # a closed stream must not turn a finished import into an error
 
     def _write_sarif(self) -> None:
         """Export every finding in the gate-results CSV as SARIF. A failure only warns."""
@@ -867,9 +1218,23 @@ class RuntimeLogImporter:
         if self._csv is not None and self._writer is not None:
             findings += self._record_unsealed_store(run_id)
             for gate in self.gates:
-                if (run_id, order, gate.gate_id) in self._done:
+                if gate.gate_id in self._gate_disabled or (run_id, order, gate.gate_id) in self._done:
                     continue
-                result = _evaluate(gate, event)
+                try:
+                    result = _evaluate(gate, event)
+                except GateDisabled as stop:
+                    # The gate asked to stop: no row for this event, and it is never called again.
+                    reason = _plain(str(stop))
+                    self._gate_disabled[gate.gate_id] = reason
+                    log.warning(
+                        "agent-latch-runtime: gate %r disabled itself after %d event(s)%s",
+                        gate.gate_id, self._gate_events.get(gate.gate_id, 0),
+                        f": {reason}" if reason else "",
+                    )
+                    continue
+                self._gate_events[gate.gate_id] = self._gate_events.get(gate.gate_id, 0) + 1
+                if result["status"] == "error":
+                    self._gate_errors[gate.gate_id] = self._gate_errors.get(gate.gate_id, 0) + 1
                 findings += sum(record.get("is_finding") is True
                                 for record in result["findings"])
                 errors += result["status"] == "error"
@@ -981,6 +1346,7 @@ def _existing_events(stream: TextIO) -> set[tuple[str, str]]:
 
 
 def _evaluate(gate: Gate, event: dict[str, Any]) -> dict[str, Any]:
+    """Run one gate on one event. ``GateDisabled`` passes through; any other error is recorded."""
     try:
         gate_result = gate.evaluate(copy.deepcopy(event))
         if not isinstance(gate_result, Mapping):
@@ -994,8 +1360,16 @@ def _evaluate(gate: Gate, event: dict[str, Any]) -> dict[str, Any]:
             "findings": findings,
             "error": None,
         }
-        return json.loads(json.dumps(result, ensure_ascii=False, allow_nan=False))
-    except Exception as error:  # noqa: BLE001 - one gate failure must not stop later gates
+        encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
+        if len(encoded) > MAX_RESULT_CHARS:
+            # A result too large for the CSV reader would make the whole report unreadable.
+            raise ValueError("gate result is larger than the limit")
+        return json.loads(encoded)
+    except GateDisabled:
+        raise
+    except BaseException as error:
+        if isinstance(error, KeyboardInterrupt):
+            raise  # Ctrl+C still stops the importer
         log.warning(
             "agent-latch-runtime: gate %r failed (%s)", gate.gate_id, type(error).__name__
         )

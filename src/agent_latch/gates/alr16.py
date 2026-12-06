@@ -56,6 +56,7 @@ from urllib.parse import urlsplit
 from agent_latch import catalog
 
 GATE_ID = "ALR16"
+GATE_API = 1  # the gate contract version (agent_latch.runtime.gate_api)
 OWASP = tuple(catalog.gate(GATE_ID).owasp)
 
 # --- limits ---------------------------------------------------------------------------------

@@ -15,7 +15,8 @@ from collections import Counter
 from pathlib import Path
 from typing import TextIO
 
-from agent_latch.runtime.importer import RuntimeLogImporter, discover_gates
+from agent_latch.runtime.gate_coverage import format_coverage_lines
+from agent_latch.runtime.importer import RuntimeLogImporter, discover_gates_with_status
 from agent_latch.runtime.ledger.verify import verify_ledger
 
 
@@ -54,16 +55,19 @@ def import_run(
 
         results = folder / "gate-results.csv"
         events = folder / "events.csv"
-        RuntimeLogImporter(
+        gates, statuses = discover_gates_with_status(None)
+        importer = RuntimeLogImporter(
             trace_path,
             results,
-            discover_gates(None),
+            gates,
             payloads_path=payloads_path if payloads_path and payloads_path.is_file() else None,
             events_csv=events,
             normalized_path=folder / "normalized.jsonl",
             summary=None,
             follow=False,
-        ).run()
+            gate_statuses=statuses,
+        )
+        importer.run()
         alerts = load_alerts(results, None) if results.is_file() else []
         by_rule = Counter(alert.rule_id for alert in alerts)
         found = (
@@ -75,6 +79,8 @@ def import_run(
             verdict = f"; ledger {verify_ledger(ledger_path, trace_path=trace_path).status}"
         say(f"run folder: {folder}")
         say(f"{_count_rows(events)} event(s), {found}{verdict}")
+        for line in format_coverage_lines(importer.coverage()):
+            say(line)
         say(f"results: {results}  {results.with_suffix('.sarif')}")
         if payloads_path is None or not payloads_path.is_file():
             say("payloads were off, so the secrets gate (ALR10) had nothing to read;"

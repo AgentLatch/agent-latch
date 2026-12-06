@@ -25,9 +25,14 @@ from rich.table import Table
 from rich.text import Text
 
 from agent_latch import __version__
-from agent_latch.catalog import GATES, GATES_BY_ID, Gate, gate_entry, gate_for
+from agent_latch.catalog import GATES, GATES_BY_ID, Gate, gate_for
 from agent_latch.owasp import category_entries, category_label
 from agent_latch.rules import iter_project_files
+from agent_latch.runtime.gate_coverage import (
+    coverage_path_for,
+    format_coverage_lines,
+    read_coverage,
+)
 from agent_latch.runtime.ledger import (
     STATUS_INTACT,
     STATUS_MISSING,
@@ -45,6 +50,7 @@ from agent_latch.runtime.ledger.report import (
     sarif_results,
     sarif_rule,
 )
+from agent_latch.runtime.redact import safe_text
 from agent_latch.runtime.store_check import StoreCheck, check_store, unsealed_finding
 
 _SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
@@ -82,6 +88,8 @@ class RuntimeAlert:
     # Stable identity for the SARIF fingerprint: ``server/tool`` and the definition's hash.
     entity: str = ""
     definition: str = ""
+    # The gate that wrote the row; shown for a plugin gate that is not in the catalog.
+    gate: str = ""
 
 
 def _rank(severity: str) -> int:
@@ -175,19 +183,33 @@ def _entity(finding: dict[str, Any]) -> str:
     return "/".join(str(entity[key]) for key in ("server", "tool") if entity.get(key))
 
 
+def _severity(value: Any) -> str:
+    """A severity the report knows, else ``unknown``, which fails closed. A plugin's ``High`` or
+    ``severe`` is therefore never read as low."""
+    text = value.strip().lower() if isinstance(value, str) else ""
+    return text if text in _SEVERITY_RANK else "unknown"
+
+
+def _plain(value: Any, limit: int = 2000) -> str:
+    """Text from a finding with control characters escaped: a tool name from a server must not
+    forge report lines or drive the terminal."""
+    return safe_text(str(value), limit)
+
+
 def _alert(finding: dict[str, Any], order: str, sites: dict[str, str], fallback: str) -> RuntimeAlert:
     title = str(finding.get("family") or finding.get("title") or "").replace("_", " ")
     return RuntimeAlert(
-        severity=str(finding.get("severity") or "unknown"),
-        rule_id=str(finding.get("rule_id") or fallback),
-        location=_location(finding, order, sites),
-        owasp=tuple(str(item) for item in finding.get("owasp") or []),
-        title=title,
-        message=str(finding.get("message") or ""),
-        evidence=_evidence(finding),
+        severity=_severity(finding.get("severity")),
+        rule_id=_plain(finding.get("rule_id") or fallback, 200),
+        location=_plain(_location(finding, order, sites), 500),
+        owasp=tuple(_plain(item, 40) for item in finding.get("owasp") or []),
+        title=_plain(title, 200),
+        message=_plain(finding.get("message") or ""),
+        evidence=_plain(_evidence(finding)),
         order=order,
-        entity=_entity(finding),
+        entity=_plain(_entity(finding), 500),
         definition=str(finding.get("definition_sha256") or ""),
+        gate=fallback,
     )
 
 
@@ -199,21 +221,32 @@ def gate_of(rule_id: str) -> Gate | None:
 _GATE_ORDER = {item.id: index for index, item in enumerate(GATES)}
 
 
+def _alert_gate(alert: RuntimeAlert) -> Gate | None:
+    """The catalog gate behind an alert: the gate that wrote the row, never one a plugin merely
+    names in its rule ID. Without a recorded gate, the rule ID decides."""
+    if alert.gate:
+        return GATES_BY_ID.get(alert.gate)
+    return gate_of(alert.rule_id)
+
+
 def _gate_rank(alert: RuntimeAlert) -> int:
-    found = gate_of(alert.rule_id)
+    found = _alert_gate(alert)
     return _GATE_ORDER[found.id] if found else len(_GATE_ORDER)
 
 
 def sort_alerts(alerts: list[RuntimeAlert]) -> list[RuntimeAlert]:
     """Grouped by gate (catalog order, ungrouped last), then most severe first."""
     return sorted(alerts, key=lambda alert: (
-        _gate_rank(alert), _rank(alert.severity), alert.location, alert.rule_id, alert.order
+        _gate_rank(alert), alert.gate if _alert_gate(alert) is None else "",
+        _rank(alert.severity), alert.location, alert.rule_id, alert.order
     ))
 
 
 def _gate_heading(alert: RuntimeAlert) -> str:
-    found = gate_of(alert.rule_id)
-    return f"{found.id} {found.name}" if found else "No gate"
+    found = _alert_gate(alert)
+    if found:
+        return f"{found.id} {found.name}"
+    return f"{alert.gate} (plugin gate, not in the catalog)" if alert.gate else "No gate"
 
 
 def load_alerts(csv_path: Path, project: Path | None) -> list[RuntimeAlert]:
@@ -246,6 +279,7 @@ def load_alerts(csv_path: Path, project: Path | None) -> list[RuntimeAlert]:
                     message=str(error.get("type") or "the gate raised"),
                     evidence="",
                     order=order,
+                    gate=str(result.get("gate_id") or row.get("gate_id") or ""),
                 ))
                 continue
             for finding in result.get("findings") or []:
@@ -333,15 +367,22 @@ def runtime_sarif(
     *,
     store: Verification | None = None,
     store_uri: str = "",
+    coverage: dict[str, Any] | None = None,
 ) -> str:
     """Runtime gate findings and the audit verdicts as one SARIF 2.1.0 run.
 
     ``verification`` is the trace ledger's verdict and ``store`` the event store's; both are
-    ``ALR15-R01``. An unsealed store arrives as an ``ALR15-R02`` alert.
+    ``ALR15-R01``. An unsealed store arrives as an ``ALR15-R02`` alert. ``coverage`` (the run's
+    gate-coverage.json) goes to ``runs[0].properties.gateCoverage``; a run recorded before gate
+    coverage existed gets ``gateCoverageRecorded: false`` instead.
     """
     rules: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
     properties: dict[str, Any] = {"runtimeReport": True, "monitorOnly": True}
+    if coverage is not None:
+        properties["gateCoverage"] = coverage
+    else:
+        properties["gateCoverageRecorded"] = False
     if verification is not None:
         rules[sarif_rule()["id"]] = sarif_rule()
         results.extend(sarif_results(verification, ledger_uri, block_count))
@@ -351,7 +392,12 @@ def runtime_sarif(
         results.extend(sarif_results(store, store_uri, store.blocks, by_line=False))
         properties["eventStore"] = audit_properties(store)
     for alert in sort_alerts(alerts):
-        gate = gate_entry(alert.rule_id) or _gate_dict(alert.rule_id)
+        found = _alert_gate(alert)
+        gate = (
+            {"id": found.id, "name": found.name} if found
+            else {"id": alert.gate, "name": "plugin gate (not in the catalog)"} if alert.gate
+            else None
+        )
         rules.setdefault(alert.rule_id, {
             "id": alert.rule_id,
             "name": alert.title or alert.rule_id,
@@ -424,9 +470,9 @@ def _render_table(alerts: list[RuntimeAlert]) -> None:
             detail.append("\n" + alert.message)
         if alert.evidence:
             detail.append("\nEvidence: " + alert.evidence, style="dim")
-        found = gate_of(alert.rule_id)
+        found = _alert_gate(alert)
         table.add_row(
-            Text(f"{found.id}\n{found.name}" if found else "—"),
+            Text(f"{found.id}\n{found.name}" if found else (f"{alert.gate}\nplugin" if alert.gate else "—")),
             Text(alert.severity.upper(), style=_SEVERITY_STYLE.get(alert.severity, "white")),
             Text(alert.rule_id),
             Text(alert.location),
@@ -435,6 +481,15 @@ def _render_table(alerts: list[RuntimeAlert]) -> None:
         )
     console.print(table)
     console.print(f"[dim]{_NOTE}[/dim]")
+
+
+def _render_coverage(lines: list[str]) -> None:
+    console = Console()
+    head, *rest = lines
+    style = "green" if head.startswith("gate coverage: all ") else "yellow"
+    console.print(Text(head, style=style))
+    for line in rest:
+        console.print(Text(line))
 
 
 def _exit_code(
@@ -506,7 +561,8 @@ def write_runtime_sarif(csv_path: Path, sarif_path: Path) -> int:
     created with mode 0600 like the CSV it comes from.
     """
     alerts = load_alerts(csv_path, None) if csv_path.is_file() else []
-    sarif = runtime_sarif(alerts, None, "", 0)
+    coverage, _ = read_coverage(coverage_path_for(csv_path))
+    sarif = runtime_sarif(alerts, None, "", 0, coverage=coverage)
     sarif_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(sarif_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
@@ -567,6 +623,9 @@ def report_runtime_results(
     except (OSError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
+    # Which gates ran: shown with every report, even with no findings. Never changes the exit code.
+    coverage, coverage_problem = read_coverage(coverage_path_for(csv_path))
+    coverage_lines = format_coverage_lines(coverage, coverage_problem)
     if store is not None and store.unsealed is not None and database is not None:
         finding = unsealed_finding(
             database.as_posix(),
@@ -590,6 +649,7 @@ def report_runtime_results(
         sarif = runtime_sarif(
             alerts, verification, ledger_uri, len(rows),
             store=store_verdict, store_uri=database.as_posix() if database is not None else "",
+            coverage=coverage,
         )
         if not _write_sarif(sarif, output):
             return 2
@@ -599,6 +659,7 @@ def report_runtime_results(
                 print(format_audit_status(verification), file=sys.stderr)
             if store_verdict is not None:
                 print(format_audit_status(store_verdict, "Event store"), file=sys.stderr)
+            print("\n".join(coverage_lines), file=sys.stderr)
             return _exit_code(verification, ledger, alerts, fail_on, store=store)
         # SARIF went to a file, so stdout is free for the readable report.
     if plain or not sys.stdout.isatty():
@@ -612,6 +673,8 @@ def report_runtime_results(
             print(format_audit_status(store_verdict, "Event store"))
             print()
         print(format_report(alerts))
+        print()
+        print("\n".join(coverage_lines))
     else:
         if verification is not None:
             _render_audit_status(verification)
@@ -620,4 +683,5 @@ def report_runtime_results(
         if store_verdict is not None:
             _render_audit_status(store_verdict, "Event store")
         _render_table(alerts)
+        _render_coverage(coverage_lines)
     return _exit_code(verification, ledger, alerts, fail_on, store=store)

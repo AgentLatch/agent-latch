@@ -57,6 +57,7 @@ from agent_latch.runtime.redact import mask_secrets
 from agent_latch.runtime.text.engine import safe
 
 GATE_ID = "ALR17"
+GATE_API = 1  # the gate contract version (agent_latch.runtime.gate_api)
 OWASP = tuple(catalog.gate(GATE_ID).owasp)
 
 RULE_URL = "ALR17-R01"

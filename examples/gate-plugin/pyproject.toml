@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "demo-gate-plugin"
+version = "0.1.0"
+description = "Stand-in AgentLatch runtime gate plugin (DEMO01) for demos and tests. Synthetic."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+# The core (agentlatch-security, which provides agent_latch) must already be installed. It is not
+# listed here so that `pip install -e examples/gate-plugin` never pulls a core from an index.
+dependencies = []
+
+[project.entry-points."agent_latch.gates"]
+DEMO01 = "demo_gate_plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]
