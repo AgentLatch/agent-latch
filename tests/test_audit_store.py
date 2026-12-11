@@ -1587,3 +1587,30 @@ def test_runtime_findings_are_grouped_by_gate(tmp_path: Path, capsys: pytest.Cap
     out = capsys.readouterr().out
     assert out.index("== ALR04 ") < out.index("ALR04-004") < out.index("== ALR15 ")
     assert out.index("== ALR15 ") < out.index("ALR15-R02")
+
+
+def test_runtime_json_reports_the_store_verdict_and_an_unsealed_store(
+    sealed: Sealed, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--format json`` carries the store's verdict, and an unsealed store as ALR15-R02."""
+    from agent_latch import schema
+    from tests.test_report_schema import validate
+
+    code = _report(sealed.root, "--database", str(sealed.database),
+                   "--database-anchor", str(sealed.anchor), "--format", "json")
+    data = json.loads(capsys.readouterr().out)
+    assert code == 0
+    validate(data, schema.RUNTIME_SCHEMA, schema.RUNTIME_SCHEMA)
+    store = data["event_store"]
+    assert store["sealed"] is True and store["unsealed_reason"] is None
+    assert store["verification"]["status"] == "intact"
+
+    database = tmp_path / "old.db"
+    _v2_store(database)
+    code = _report(tmp_path, "--database", str(database), "--format", "json", "--fail-on", "none")
+    data = json.loads(capsys.readouterr().out)
+    assert code == 1
+    validate(data, schema.RUNTIME_SCHEMA, schema.RUNTIME_SCHEMA)
+    assert data["event_store"]["sealed"] is False and data["event_store"]["unsealed_reason"]
+    assert [f["rule_id"] for f in data["findings"]] == ["ALR15-R02"]
+    assert data["findings"][0]["gate"]["id"] == "ALR15"

@@ -1,0 +1,999 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AgentLatch/agent-latch/blob/main/docs/assessment-schema.json",
+  "title": "AgentLatch assessment (code scan and runtime report)",
+  "type": "object",
+  "required": [
+    "report_schema",
+    "scanner",
+    "generated_at",
+    "static",
+    "runtime",
+    "gates",
+    "disclaimer"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "report_schema": {
+      "const": "agentlatch.assessment/1"
+    },
+    "scanner": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "AgentLatch"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "generated_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"
+    },
+    "static": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/report"
+        }
+      ]
+    },
+    "runtime": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/runtime"
+        }
+      ]
+    },
+    "gates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "outcome",
+          "owasp",
+          "plugin",
+          "static",
+          "runtime"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "owasp": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "plugin": {
+            "type": "boolean"
+          },
+          "static": {
+            "$ref": "#/$defs/gate_side"
+          },
+          "runtime": {
+            "$ref": "#/$defs/gate_side"
+          }
+        }
+      }
+    },
+    "disclaimer": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "report": {
+      "title": "AgentLatch scan report",
+      "type": "object",
+      "required": [
+        "report_schema",
+        "scanner",
+        "scan_target",
+        "finding_count",
+        "suppressed_count",
+        "hidden_below_min_severity",
+        "scan_coverage",
+        "findings",
+        "owasp_agentic",
+        "disclaimer"
+      ],
+      "properties": {
+        "report_schema": {
+          "const": "agentlatch.report/1"
+        },
+        "scanner": {
+          "type": "object",
+          "required": [
+            "name",
+            "version"
+          ],
+          "properties": {
+            "name": {
+              "const": "AgentLatch"
+            },
+            "version": {
+              "type": "string"
+            }
+          }
+        },
+        "scan_target": {
+          "type": "string"
+        },
+        "manifest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "finding_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "suppressed_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "min_severity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hidden_below_min_severity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dependency_audit": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "status",
+            "manifest_count",
+            "note"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "completed",
+                "no_supported_manifests"
+              ]
+            },
+            "manifest_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        },
+        "scan_coverage": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "files_seen",
+            "files_read",
+            "python_files",
+            "python_unparsed",
+            "yaml_files",
+            "yaml_unparsed",
+            "prompt_files",
+            "unreadable_directories",
+            "skipped",
+            "skipped_paths",
+            "installed_environments_skipped",
+            "size_limit_bytes",
+            "complete",
+            "note"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "files_seen": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "files_read": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "python_files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "python_unparsed": {
+              "type": "object",
+              "required": [
+                "count",
+                "paths"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "yaml_files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "yaml_unparsed": {
+              "type": "object",
+              "required": [
+                "count",
+                "paths"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "prompt_files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unreadable_directories": {
+              "type": "object",
+              "required": [
+                "count",
+                "paths"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "skipped": {
+              "type": "object",
+              "required": [
+                "symlink",
+                "too_large",
+                "binary",
+                "unreadable"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "symlink": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "too_large": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "binary": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unreadable": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "skipped_paths": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "reason",
+                  "path"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "symlink",
+                      "too_large",
+                      "binary",
+                      "unreadable"
+                    ]
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "installed_environments_skipped": {
+              "type": "object",
+              "required": [
+                "count",
+                "paths"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "size_limit_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "complete": {
+              "type": "boolean"
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/report_finding"
+          }
+        },
+        "owasp_agentic": {
+          "type": "object",
+          "required": [
+            "title",
+            "url",
+            "categories",
+            "note"
+          ],
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "categories": {
+              "type": "array",
+              "minItems": 10,
+              "maxItems": 10,
+              "items": {
+                "$ref": "#/$defs/report_category_coverage"
+              }
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        },
+        "disclaimer": {
+          "type": "string"
+        }
+      }
+    },
+    "runtime": {
+      "title": "AgentLatch runtime report",
+      "type": "object",
+      "required": [
+        "report_schema",
+        "scanner",
+        "results_file",
+        "monitor_only",
+        "finding_count",
+        "min_severity",
+        "hidden_below_min_severity",
+        "findings",
+        "gate_coverage",
+        "gate_coverage_problem",
+        "audit_trail",
+        "event_store",
+        "note",
+        "disclaimer"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "report_schema": {
+          "const": "agentlatch.runtime-report/1"
+        },
+        "scanner": {
+          "type": "object",
+          "required": [
+            "name",
+            "version"
+          ],
+          "properties": {
+            "name": {
+              "const": "AgentLatch"
+            },
+            "version": {
+              "type": "string"
+            }
+          }
+        },
+        "results_file": {
+          "type": "string"
+        },
+        "monitor_only": {
+          "const": true
+        },
+        "finding_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "min_severity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hidden_below_min_severity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/runtime_finding"
+          }
+        },
+        "gate_coverage": {
+          "description": "gate-coverage.json as the importer wrote it (agentlatch.runtime.gate-coverage/1); null when the run recorded none.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "schema",
+            "gates"
+          ],
+          "properties": {
+            "schema": {
+              "const": "agentlatch.runtime.gate-coverage/1"
+            },
+            "gates": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "gate_coverage_problem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "audit_trail": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/runtime_verification"
+            }
+          ]
+        },
+        "event_store": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "path",
+            "sealed",
+            "unsealed_reason",
+            "verification"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "sealed": {
+              "type": "boolean"
+            },
+            "unsealed_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "verification": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/runtime_verification"
+                }
+              ]
+            }
+          }
+        },
+        "note": {
+          "type": "string"
+        },
+        "disclaimer": {
+          "type": "string"
+        }
+      }
+    },
+    "gate_side": {
+      "type": "object",
+      "required": [
+        "state",
+        "finding_count",
+        "max_severity",
+        "detail"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "findings",
+            "no_findings",
+            "inconclusive",
+            "no_checks",
+            "not_run",
+            "not_installed",
+            "disabled"
+          ]
+        },
+        "finding_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_severity": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "enum": [
+                "critical",
+                "high",
+                "medium",
+                "low",
+                "info",
+                "unknown"
+              ]
+            }
+          ]
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "report_finding": {
+      "type": "object",
+      "required": [
+        "rule_id",
+        "short_id",
+        "gate",
+        "title",
+        "severity",
+        "confidence",
+        "verdict",
+        "message",
+        "path",
+        "line",
+        "column",
+        "owasp",
+        "owasp_categories",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rule_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "short_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "gate": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "id",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^ALR[0-9]{2}$"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "title": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "info",
+            "unknown"
+          ]
+        },
+        "confidence": {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "verdict": {
+          "enum": [
+            "strong",
+            "probable",
+            "needs_review"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "owasp": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^ASI(0[1-9]|10)$"
+          }
+        },
+        "owasp_categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "evidence": {
+          "type": "string"
+        }
+      }
+    },
+    "report_category_coverage": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "finding_count",
+        "has_checks",
+        "rules"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^ASI(0[1-9]|10)$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "finding_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_checks": {
+          "type": "boolean"
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "runtime_finding": {
+      "type": "object",
+      "required": [
+        "rule_id",
+        "gate",
+        "recorded_gate",
+        "title",
+        "severity",
+        "message",
+        "location",
+        "source",
+        "entity",
+        "event_order",
+        "owasp",
+        "owasp_categories",
+        "evidence",
+        "fingerprint"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rule_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "gate": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^ALR[0-9]{2}$"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "recorded_gate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "info",
+            "unknown"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "source": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "path",
+            "line",
+            "column"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "line": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "column": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "entity": {
+          "type": "string"
+        },
+        "event_order": {
+          "type": "string"
+        },
+        "owasp": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "owasp_categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "runtime_verification": {
+      "type": "object",
+      "required": [
+        "status",
+        "failed",
+        "headline",
+        "ledger",
+        "records",
+        "head_seq",
+        "head_digest",
+        "anchored",
+        "anchor_seq",
+        "anchor_digest",
+        "anchor_time",
+        "trace_checked",
+        "issues"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "intact",
+            "unanchored",
+            "tampered",
+            "deleted",
+            "rewritten",
+            "missing"
+          ]
+        },
+        "failed": {
+          "type": "boolean"
+        },
+        "headline": {
+          "type": "string"
+        },
+        "ledger": {
+          "type": "string"
+        },
+        "records": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "head_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "head_digest": {
+          "type": "string"
+        },
+        "anchored": {
+          "type": "boolean"
+        },
+        "anchor_seq": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "anchor_digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "anchor_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trace_checked": {
+          "type": "boolean"
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "seq",
+              "detail"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "detail": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

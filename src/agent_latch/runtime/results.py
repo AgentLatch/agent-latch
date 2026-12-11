@@ -43,6 +43,7 @@ from agent_latch.runtime.ledger import (
 )
 from agent_latch.runtime.ledger.report import (
     DEFAULT_ROWS,
+    LedgerRow,
     audit_properties,
     format_ledger_table,
     ledger_rows,
@@ -73,6 +74,7 @@ _SARIF_LEVEL = {
 _PATH_LINE = re.compile(r"^(?P<path>[^\s#]+?):(?P<line>\d+)(?::(?P<column>\d+))?$")
 _MAX_SOURCE_BYTES = 1_000_000
 _NOTE = "The report lists findings only. Nothing was blocked."
+RUNTIME_REPORT_SCHEMA = "agentlatch.runtime-report/1"
 
 
 @dataclass(frozen=True)
@@ -591,16 +593,212 @@ def write_runtime_sarif(csv_path: Path, sarif_path: Path) -> int:
     return len(alerts)
 
 
-def _write_sarif(sarif: str, output: Path | None) -> bool:
+@dataclass(frozen=True)
+class RuntimeReport:
+    """Everything one runtime report shows, gathered once and rendered by any format.
+
+    ``alerts`` are already filtered by ``--min-severity``; ``hidden`` counts the ones left out.
+    """
+
+    csv_path: Path
+    alerts: list[RuntimeAlert]
+    hidden: int
+    min_severity: str
+    coverage: dict[str, Any] | None
+    coverage_problem: str
+    verification: Verification | None
+    ledger: Path | None
+    rows: list[LedgerRow]
+    store: StoreCheck | None
+    database: Path | None
+
+    @property
+    def coverage_lines(self) -> list[str]:
+        return format_coverage_lines(self.coverage, self.coverage_problem)
+
+    @property
+    def store_verdict(self) -> Verification | None:
+        return self.store.verification if self.store is not None else None
+
+    @property
+    def ledger_missing(self) -> bool:
+        return self.verification is not None and self.verification.status == STATUS_MISSING
+
+
+def collect_runtime_report(
+    csv_path: Path,
+    project: Path,
+    *,
+    min_severity: str,
+    ledger: Path | None = None,
+    anchor: Path | None = None,
+    database: Path | None = None,
+    database_anchor: Path | None = None,
+) -> RuntimeReport | int:
+    """Read the results, verify the ledger and store, and return the report, or exit code 2
+    after printing why there is nothing to report on."""
+    if not csv_path.is_file():
+        print(f"Error: runtime results file does not exist: {csv_path}", file=sys.stderr)
+        return 2
+    if not project.exists():
+        print(f"Error: project path does not exist: {project}", file=sys.stderr)
+        return 2
+    verification = verify_ledger(ledger, anchor_path=anchor) if ledger is not None else None
+    store = check_store(database, database_anchor) if database is not None else None
+    if store is not None and database is not None:
+        problem = _store_error(store, database)
+        if problem is not None:
+            print(problem, file=sys.stderr)
+            return 2
+    try:
+        alerts = load_alerts(csv_path, project)
+    except (OSError, ValueError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 2
+    # Which gates ran: shown with every report, even with no findings. Never changes the exit code.
+    coverage, coverage_problem = read_coverage(coverage_path_for(csv_path))
+    if store is not None and store.unsealed is not None and database is not None:
+        finding = unsealed_finding(
+            database.as_posix(),
+            f"{database.name} is an older store whose rows are not sealed",
+            "Run `agent-latch-runtime import-logs --database` once to upgrade and seal it; rows"
+            " changed before that cannot be detected.",
+        )
+        alerts = sort_alerts([*alerts, _alert(finding, "store", {}, "ALR15")])
+    shown = filter_severity(alerts, min_severity)
+    rows = (
+        ledger_rows(ledger, verification)
+        if ledger is not None and verification is not None
+        and verification.status != STATUS_MISSING
+        else []
+    )
+    return RuntimeReport(
+        csv_path=csv_path,
+        alerts=shown,
+        hidden=len(alerts) - len(shown),
+        min_severity=min_severity,
+        coverage=coverage,
+        coverage_problem=coverage_problem,
+        verification=verification,
+        ledger=ledger,
+        rows=rows,
+        store=store,
+        database=database,
+    )
+
+
+def _source(location: str) -> dict[str, Any] | None:
+    match = _PATH_LINE.match(location)
+    if match is None:
+        return None
+    return {
+        "path": match["path"],
+        "line": int(match["line"]),
+        "column": int(match["column"]) if match["column"] else None,
+    }
+
+
+def _audit_dict(verification: Verification | None) -> dict[str, Any] | None:
+    if verification is None:
+        return None
+    return {
+        "status": verification.status,
+        "failed": verification.failed,
+        "headline": verification.headline(),
+        "ledger": verification.ledger,
+        "records": verification.blocks,
+        "head_seq": verification.head_seq,
+        "head_digest": verification.head_digest,
+        "anchored": verification.anchored,
+        "anchor_seq": verification.anchor_seq,
+        "anchor_digest": verification.anchor_digest,
+        "anchor_time": verification.anchor_time,
+        "trace_checked": verification.trace_checked,
+        "issues": [
+            {"kind": issue.kind, "seq": issue.seq, "detail": issue.detail}
+            for issue in verification.issues
+        ],
+    }
+
+
+def alert_dict(alert: RuntimeAlert) -> dict[str, Any]:
+    """One runtime finding in the JSON report: only the shared, already-masked fields."""
+    found = _alert_gate(alert)
+    location = alert.location_full or alert.location
+    return {
+        "rule_id": alert.rule_id,
+        "gate": {"id": found.id, "name": found.name} if found else None,
+        "recorded_gate": alert.gate or None,
+        "title": alert.title,
+        "severity": alert.severity,
+        "message": alert.message,
+        "location": location,
+        "source": _source(location),
+        "entity": alert.entity,
+        "event_order": alert.order,
+        "owasp": list(alert.owasp),
+        "owasp_categories": category_entries(alert.owasp),
+        "evidence": alert.evidence,
+        "fingerprint": _fingerprint(alert),
+    }
+
+
+def runtime_json(report: RuntimeReport) -> str:
+    """The runtime report as JSON (``agentlatch.runtime-report/1``, see ``schema.py``)."""
+    return json.dumps(runtime_dict(report), indent=2, ensure_ascii=False)
+
+
+def runtime_dict(report: RuntimeReport) -> dict[str, Any]:
+    """The runtime report (``agentlatch.runtime-report/1``) as a dict."""
+    store = report.store
+    return {
+        "report_schema": RUNTIME_REPORT_SCHEMA,
+        "scanner": {"name": "AgentLatch", "version": __version__},
+        "results_file": report.csv_path.as_posix(),
+        "monitor_only": True,
+        "finding_count": len(report.alerts),
+        "min_severity": report.min_severity if report.min_severity != "info" else None,
+        "hidden_below_min_severity": report.hidden,
+        "findings": [alert_dict(alert) for alert in sort_alerts(report.alerts)],
+        "gate_coverage": report.coverage,
+        "gate_coverage_problem": report.coverage_problem or None,
+        "audit_trail": _audit_dict(report.verification),
+        "event_store": (
+            None if store is None else {
+                "path": report.database.as_posix() if report.database is not None else "",
+                "sealed": store.unsealed is None,
+                "unsealed_reason": store.unsealed,
+                "verification": _audit_dict(store.verification),
+            }
+        ),
+        "note": _NOTE,
+        "disclaimer": (
+            "Runtime gates report findings only and never block. A run without findings is not "
+            "proof that the agent is secure."
+        ),
+    }
+
+
+def runtime_exit_code(report: RuntimeReport, fail_on: str) -> int:
+    """The exit code the runtime report alone would return; prints the reason on stderr."""
+    return _exit_code(
+        report.verification, report.ledger, report.alerts, fail_on, store=report.store
+    )
+
+
+def _write_machine_report(text: str, output: Path | None, output_format: str) -> bool:
     if output is None:
-        print(sarif)
+        print(text)
         return True
     try:
-        output.write_text(sarif + "\n", encoding="utf-8")
+        output.write_text(text + "\n", encoding="utf-8")
     except OSError as error:
-        print(f"Error: could not write the sarif report to {output}: {error}", file=sys.stderr)
+        print(
+            f"Error: could not write the {output_format} report to {output}: {error}",
+            file=sys.stderr,
+        )
         return False
-    print(f"Wrote sarif report to {output}", file=sys.stderr)
+    print(f"Wrote {output_format} report to {output}", file=sys.stderr)
     return True
 
 
@@ -624,65 +822,58 @@ def report_runtime_results(
     A trace ledger or event store that fails verification, or a store that does not seal its
     rows, always returns 1: log integrity is not a severity threshold, so ``--fail-on none`` does
     not opt out of it. Without ``ledger`` and ``database`` the exit code is unchanged.
-    ``output_format`` is ``text`` (table, or plain lines) or ``sarif``.
+    ``output_format`` is ``text`` (table, or plain lines), ``sarif`` or ``json``.
     """
-    if not csv_path.is_file():
-        print(f"Error: runtime results file does not exist: {csv_path}", file=sys.stderr)
-        return 2
-    if not project.exists():
-        print(f"Error: project path does not exist: {project}", file=sys.stderr)
-        return 2
-    verification = verify_ledger(ledger, anchor_path=anchor) if ledger is not None else None
-    store = check_store(database, database_anchor) if database is not None else None
-    if store is not None and database is not None:
-        problem = _store_error(store, database)
-        if problem is not None:
-            print(problem, file=sys.stderr)
-            return 2
-    try:
-        alerts = load_alerts(csv_path, project)
-    except (OSError, ValueError) as error:
-        print(f"Error: {error}", file=sys.stderr)
-        return 2
-    # Which gates ran: shown with every report, even with no findings. Never changes the exit code.
-    coverage, coverage_problem = read_coverage(coverage_path_for(csv_path))
-    coverage_lines = format_coverage_lines(coverage, coverage_problem)
-    if store is not None and store.unsealed is not None and database is not None:
-        finding = unsealed_finding(
-            database.as_posix(),
-            f"{database.name} is an older store whose rows are not sealed",
-            "Run `agent-latch-runtime import-logs --database` once to upgrade and seal it; rows"
-            " changed before that cannot be detected.",
-        )
-        alerts = sort_alerts([*alerts, _alert(finding, "store", {}, "ALR15")])
-    alerts = filter_severity(alerts, min_severity)
-    store_verdict = store.verification if store is not None else None
-    rows = (
-        ledger_rows(ledger, verification)
-        if ledger is not None and verification is not None
-        and verification.status != STATUS_MISSING
-        else []
+    collected = collect_runtime_report(
+        csv_path, project, min_severity=min_severity, ledger=ledger, anchor=anchor,
+        database=database, database_anchor=database_anchor,
     )
-    if output_format == "sarif":
-        if verification is not None and verification.status == STATUS_MISSING:
+    if isinstance(collected, int):
+        return collected
+    return render_runtime_report(
+        collected, plain=plain, fail_on=fail_on, output_format=output_format, output=output,
+        ledger_rows_limit=ledger_rows_limit,
+    )
+
+
+def render_runtime_report(
+    report: RuntimeReport,
+    *,
+    plain: bool,
+    fail_on: str,
+    output_format: str = "text",
+    output: Path | None = None,
+    ledger_rows_limit: int = DEFAULT_ROWS,
+) -> int:
+    """Show a collected report in one format and return its exit code."""
+    verification, ledger, alerts = report.verification, report.ledger, report.alerts
+    store, store_verdict, rows = report.store, report.store_verdict, report.rows
+    coverage_lines = report.coverage_lines
+    if output_format in {"sarif", "json"}:
+        if report.ledger_missing:
             return _exit_code(verification, ledger, alerts, fail_on, store=store)
-        ledger_uri = ledger.as_posix() if ledger is not None else ""
-        sarif = runtime_sarif(
-            alerts, verification, ledger_uri, len(rows),
-            store=store_verdict, store_uri=database.as_posix() if database is not None else "",
-            coverage=coverage,
-        )
-        if not _write_sarif(sarif, output):
+        if output_format == "sarif":
+            ledger_uri = ledger.as_posix() if ledger is not None else ""
+            text = runtime_sarif(
+                alerts, verification, ledger_uri, len(rows),
+                store=store_verdict,
+                store_uri=report.database.as_posix() if report.database is not None else "",
+                coverage=report.coverage,
+            )
+        else:
+            text = runtime_json(report)
+        if not _write_machine_report(text, output, output_format):
             return 2
         if output is None:
-            # SARIF is on stdout, so the human summary goes to stderr and the pipe stays clean.
+            # The report is on stdout, so the human summary goes to stderr and the pipe stays
+            # clean.
             if verification is not None:
                 print(format_audit_status(verification), file=sys.stderr)
             if store_verdict is not None:
                 print(format_audit_status(store_verdict, "Event store"), file=sys.stderr)
             print("\n".join(coverage_lines), file=sys.stderr)
             return _exit_code(verification, ledger, alerts, fail_on, store=store)
-        # SARIF went to a file, so stdout is free for the readable report.
+        # The report went to a file, so stdout is free for the readable report.
     if plain or not sys.stdout.isatty():
         if verification is not None:
             print(format_audit_status(verification))

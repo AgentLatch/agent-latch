@@ -74,7 +74,26 @@ def json_report(
     hidden: int = 0,
     scan_coverage: ScanCoverage | None = None,
 ) -> str:
-    payload = {
+    payload = report_dict(
+        findings, scanned_path, dependency_manifests, manifest, suppressed, min_severity, hidden,
+        scan_coverage,
+    )
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def report_dict(
+    findings: list[Finding],
+    scanned_path: str,
+    dependency_manifests: int | None = None,
+    manifest: str | None = None,
+    suppressed: int = 0,
+    min_severity: str | None = None,
+    hidden: int = 0,
+    scan_coverage: ScanCoverage | None = None,
+) -> dict[str, Any]:
+    """The static report (``agentlatch.report/1``) as a dict: ``json_report`` and the combined
+    assessment both use it."""
+    return {
         "report_schema": REPORT_SCHEMA,
         "scanner": {"name": "AgentLatch", "version": __version__},
         "scan_target": scanned_path,
@@ -102,7 +121,6 @@ def json_report(
         },
         "disclaimer": "Selected static checks only; this is not a certification or proof that the project is secure.",
     }
-    return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
 def sarif_report(
