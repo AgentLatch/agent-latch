@@ -285,7 +285,7 @@ RUNTIME_SCHEMA: dict[str, Any] = {
             "properties": {"name": {"const": "AgentLatch"}, "version": {"type": "string"}},
         },
         "results_file": {"type": "string"},
-        "monitor_only": {"const": True},
+        "monitor_only": {"type": "boolean", "const": True},
         "finding_count": {"type": "integer", "minimum": 0},
         "min_severity": _NULLABLE_STRING,
         "hidden_below_min_severity": {"type": "integer", "minimum": 0},
@@ -323,14 +323,22 @@ RUNTIME_SCHEMA: dict[str, Any] = {
                         " not_a_finding."
                     ),
                     "type": "array",
-                    "items": {"$ref": "#/$defs/finding"},
+                    "items": {
+                        "$ref": "#/$defs/finding",
+                        "required": ["reason"],
+                        "properties": {
+                            "reason": {"enum": ["pass", "summary", "suppressed", "not_a_finding"]}
+                        },
+                    },
                 },
             },
         },
         "events": {
             "description": (
-                "The recorded MCP traffic from events.csv beside the results file (excerpts masked"
-                " by the proxy); rows holds at most 5000. null when the file is absent."
+                "The recorded MCP traffic from events.csv beside the results file, without its"
+                " excerpts; rows holds at most 5000. run_id is set when every row belongs to one"
+                " run, else empty: each row has its own. null when the file is absent or holds no"
+                " row of the runs in the results file."
             ),
             "type": ["object", "null"],
             "required": ["file", "run_id", "total", "rows"],
@@ -534,6 +542,11 @@ ASSESSMENT_SCHEMA: dict[str, Any] = {
         "report_schema", "scanner", "generated_at", "static", "runtime", "gates", "ungated",
         "result", "notes", "disclaimer",
     ],
+    # build_assessment never writes a document without either report.
+    "anyOf": [
+        {"properties": {"static": {"type": "object"}}},
+        {"properties": {"runtime": {"type": "object"}}},
+    ],
     "properties": {
         "report_schema": {"const": "agentlatch.assessment/1"},
         "scanner": {
@@ -583,7 +596,7 @@ ASSESSMENT_SCHEMA: dict[str, Any] = {
             },
         },
         "ungated": {
-            "description": "Findings in either report that belong to no gate in the rollup.",
+            "description": "Listed findings in either report that belong to no gate in the rollup.",
             "type": "object",
             "required": ["static", "runtime"],
             "properties": {
@@ -600,7 +613,7 @@ ASSESSMENT_SCHEMA: dict[str, Any] = {
             "required": ["fail_on", "exit_code", "reasons"],
             "properties": {
                 "fail_on": {"enum": ["none", "low", "medium", "high", "critical"]},
-                "exit_code": {"enum": [0, 1, 2]},
+                "exit_code": {"type": "integer", "enum": [0, 1, 2]},
                 "reasons": {"type": "array", "items": {"type": "string"}},
             },
         },

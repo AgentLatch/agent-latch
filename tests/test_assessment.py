@@ -399,8 +399,6 @@ def test_a_plugin_coverage_note_is_inconclusive_not_a_finding(tmp_path: Path, ca
         "result": {"gate_id": "DEMO01", "status": "ok", "findings": [
             {"rule_id": "DEMO01-090", "family": "coverage", "outcome": "INCONCLUSIVE",
              "severity": "medium", "message": "could not inspect"},
-            {"rule_id": "DEMO01-R90", "outcome": "INCONCLUSIVE", "severity": "medium",
-             "message": "no family, coverage by its ID"},
         ]},
     }])
     _coverage(folder, [{"gate_id": "DEMO01", "name": "Demo", "state": "ran", "events": 1}])
@@ -552,7 +550,8 @@ def test_the_runtime_json_keeps_every_gate_result_and_the_recorded_traffic(tmp_p
     assert sorted(row["reason"] for row in other["rows"]) == ["pass", "summary", "suppressed"]
     events = runtime["events"]
     assert events["total"] == 1 and events["run_id"] == "run"
-    assert events["rows"][0]["excerpt"] == "key = [REDACTED]"
+    assert "excerpt" not in events["rows"][0] and "[REDACTED]" not in json.dumps(data)
+    assert events["rows"][0]["run_id"] == "run"
     gate = _gate(data, "ALR10")
     assert {"id": "Art. 15", "name": "Accuracy, robustness and cybersecurity"} in gate["eu_ai_act"]
     assert {"id": "ALR10-S01", "mode": "static"} in gate["detectors"]
@@ -564,3 +563,144 @@ def test_events_are_null_without_an_events_file(tmp_path: Path) -> None:
     _, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path))
     assert data["runtime"]["events"] is None
     assert data["runtime"]["other_results"] == {"total": 0, "rows": []}
+
+
+# --------------------------------------------------------------------------- review of PR 127
+
+
+def test_a_plugin_rule_id_alone_never_makes_a_coverage_note(tmp_path: Path, capsys) -> None:
+    csv_path = _results(tmp_path / "run", [{
+        "order": "1", "gate_id": "DEMO01",
+        "result": {"gate_id": "DEMO01", "status": "ok", "findings": [
+            {"rule_id": "DEMO01-090", "outcome": "FAIL", "severity": "high", "message": "real"},
+        ]},
+    }])
+    assert main([str(tmp_path), "--runtime-result", str(csv_path), "--format", "json"]) == 0
+    runtime = json.loads(capsys.readouterr().out)
+    assert runtime["findings"][0]["kind"] == "finding"
+
+
+def test_hidden_findings_still_count_in_the_gate_rollup(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "net.py").write_text(  # ALR08-S01, medium
+        'import requests\n\ndef fetch():\n    return requests.get("https://example.com")\n',
+        encoding="utf-8",
+    )
+    csv_path = _results(tmp_path / "run", [{
+        "order": "1", "gate_id": "ALR05",
+        "result": {"gate_id": "ALR05", "status": "ok", "findings": [
+            {"rule_id": "ALR05-R01", "outcome": "FAIL", "severity": "low", "message": "low"},
+        ]},
+    }])
+    _coverage(csv_path.parent, [{"gate_id": "ALR05", "name": "x", "state": "ran", "events": 1}])
+    _, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path),
+                          "--min-severity", "high")
+    assert data["static"]["findings"] == [] and data["runtime"]["findings"] == []
+    static, runtime = _gate(data, "ALR08")["static"], _gate(data, "ALR05")["runtime"]
+    assert static["state"] == runtime["state"] == "findings"
+    assert static["finding_count"] == 1 and static["max_severity"] == "medium"
+    assert "1 below --min-severity, not listed." in runtime["detail"]
+    assert '"_below_min_severity"' not in json.dumps(data)
+    validate(data, schema.ASSESSMENT_SCHEMA, schema.ASSESSMENT_SCHEMA)
+
+
+def test_hidden_findings_of_unknown_gates_make_clean_gates_inconclusive() -> None:
+    coverage = [{"gate_id": "ALR04", "state": "ran", "events": 5}]
+    states = _states({"findings": [], "hidden_below_min_severity": 1},
+                     _runtime([], coverage, hidden_below_min_severity=1))
+    assert states["ALR08"][0] == "inconclusive" and states["ALR04"][1] == "inconclusive"
+
+
+def test_an_unsealed_store_is_an_audit_finding_counted_once() -> None:
+    store = {"path": "x.db", "sealed": False, "unsealed_reason": "old", "verification": None}
+    row = _finding("ALR15-R02", "ALR15", "medium")
+
+    def side(**hidden: Any) -> dict:
+        runtime = _runtime(hidden.pop("listed", []), [], event_store=store)
+        return next(g for g in gate_rollup(None, runtime, **hidden) if g["id"] == "ALR15")["runtime"]
+
+    for case in ({}, {"listed": [row]}, {"hidden_runtime": [row]}):
+        result = side(**case)
+        assert result["state"] == "findings" and result["finding_count"] == 1
+
+
+def test_runtime_min_severity_cannot_hide_what_fail_on_fails_on(tmp_path: Path, capsys) -> None:
+    csv_path = _results(tmp_path / "run")  # one high finding
+    base = [str(tmp_path), "--runtime-result", str(csv_path), "--plain", "--fail-on", "high"]
+    assert main([*base, "--min-severity", "critical"]) == 2
+    assert "would hide high findings" in capsys.readouterr().err
+    assert main([*base, "--min-severity", "high"]) == 1
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda d: d["result"].update(exit_code=False),
+        lambda d: d["runtime"].update(monitor_only=1),
+        lambda d: d.update(static=None, runtime=None),
+        lambda d: d["runtime"]["other_results"]["rows"][0].pop("reason"),
+        lambda d: d["runtime"]["other_results"]["rows"][0].update(reason="maybe"),
+    ],
+)
+def test_the_schema_is_strict_about_types_and_reasons(tmp_path: Path, mutate) -> None:
+    project = _project(tmp_path)
+    csv_path = _results(tmp_path / "run", [{
+        "order": "1", "gate_id": "ALR03",
+        "result": {"gate_id": "ALR03", "status": "ok", "findings": [
+            {"rule_id": "ALR03-001", "outcome": "PASS", "is_finding": False, "severity": "info",
+             "message": "ok"},
+        ]},
+    }])
+    _, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path))
+    validate(data, schema.ASSESSMENT_SCHEMA, schema.ASSESSMENT_SCHEMA)
+    mutate(data)
+    with pytest.raises(SchemaError):
+        validate(data, schema.ASSESSMENT_SCHEMA, schema.ASSESSMENT_SCHEMA)
+
+
+_EVENTS = "run_id,order,timestamp,server,method,stage,name,outcome,excerpt\n"
+
+
+def test_events_of_several_runs_keep_their_own_run(tmp_path: Path) -> None:
+    from agent_latch.runtime.results import load_events
+
+    events = tmp_path / "events.csv"
+    events.write_text(
+        _EVENTS + "a,1,t,s,tools/call,request,x,ok,\nb,2,t,s,tools/call,request,x,ok,\n",
+        encoding="utf-8",
+    )
+    rows, total, run_id = load_events(events, {"a", "b"})
+    assert total == 2 and run_id == "" and [row["run_id"] for row in rows] == ["a", "b"]
+    assert load_events(events, {"a"})[2] == "a"
+    assert load_events(events, set()) is None  # no known run: nothing can be tied to the results
+
+
+def test_the_results_file_and_the_project_are_read_once(tmp_path: Path, monkeypatch) -> None:
+    from agent_latch.runtime import results
+
+    walks: list[Path] = []
+    monkeypatch.setattr(results, "_tool_sites", lambda project: walks.append(project) or {})
+    report = results.collect_runtime_report(
+        _results(tmp_path / "run"), tmp_path, min_severity="info"
+    )
+    assert len(walks) == 1 and len(report.alerts) == 1
+
+
+def test_without_json_or_html_the_extra_parts_are_not_read(tmp_path: Path, monkeypatch) -> None:
+    from agent_latch.runtime import results
+
+    def fail(*_: Any) -> None:
+        raise AssertionError("events.csv was read")
+
+    monkeypatch.setattr(results, "load_events", fail)
+    csv_path = _results(tmp_path / "run")
+    assert main([str(tmp_path), "--runtime-result", str(csv_path), "--plain", "--no-html"]) == 0
+
+
+def test_a_json_report_with_undecodable_names_is_utf8(tmp_path: Path) -> None:
+    from agent_latch.report import escape_surrogates
+
+    text = escape_surrogates(json.dumps({"path": "caf\u00e9/\udc80.py"}, ensure_ascii=False))
+    assert "caf\u00e9" in text  # ordinary names are unchanged
+    assert json.loads(text.encode("utf-8")) == {"path": "caf\u00e9/\udc80.py"}

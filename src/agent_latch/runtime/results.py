@@ -27,7 +27,12 @@ from rich.text import Text
 from agent_latch import __version__
 from agent_latch.catalog import DIAGNOSTICS, GATES, GATES_BY_ID, Gate, gate_for
 from agent_latch.owasp import category_entries, category_label
-from agent_latch.report import write_report_file
+from agent_latch.report import (
+    escape_surrogates,
+    write_private_report,
+    write_report_file,
+    write_stdout,
+)
 from agent_latch.rules import iter_project_files
 from agent_latch.runtime.gate_coverage import (
     coverage_path_for,
@@ -73,12 +78,12 @@ _SARIF_LEVEL = {
     "info": "note",
     "unknown": "warning",
 }
-_PATH_LINE = re.compile(r"^(?P<path>[^\s#]+?):(?P<line>\d+)(?::(?P<column>\d+))?$")
+# A source location. A path may hold spaces; `` #`` marks a logical one (``server/tool #4``).
+_PATH_LINE = re.compile(
+    r"^(?!.* #)(?P<path>\S(?:.*?\S)??):(?P<line>\d+)(?::(?P<column>\d+))?$"
+)
 _MAX_SOURCE_BYTES = 1_000_000
 _NOTE = "The report lists findings only. Nothing was blocked."
-# Coverage diagnostics follow one ID pattern for every gate (ALRnn-090, and the released
-# ALR05-R90 / ALR10-R90); a plugin gate that follows it is recognised too.
-_COVERAGE_ID = re.compile(r"-(?:09\d|R9\d)$")
 KINDS = ("finding", "coverage", "gate_error")
 RUNTIME_REPORT_SCHEMA = "agentlatch.runtime-report/1"
 
@@ -232,10 +237,13 @@ def _bounded_location(location: str, limit: int = 500) -> str:
 
 
 def _kind(finding: dict[str, Any], rule_id: str) -> str:
-    """``coverage`` for a gate's note that it could not check something, else ``finding``."""
+    """``coverage`` for a gate's note that it could not check something, else ``finding``.
+
+    A built-in gate's notes are the catalog's ``DIAGNOSTICS``. A plugin must say so with
+    ``family: coverage``: its rule ID alone never turns a finding into a note."""
     if finding.get("family") == "coverage" or rule_id in DIAGNOSTICS:
         return "coverage"
-    return "coverage" if _COVERAGE_ID.search(rule_id) else "finding"
+    return "finding"
 
 
 # Fields a gate writes beside the ones the report already names. Values are escaped and bounded
@@ -331,18 +339,38 @@ def _gate_heading(alert: RuntimeAlert) -> str:
     return f"{alert.gate} (plugin gate, not in the catalog)" if alert.gate else "No gate"
 
 
+@dataclass
+class GateResults:
+    """One read of a gate-results CSV: the findings, the results that are not findings (at most
+    ``_MAX_OTHER_ROWS``, each with why) and their total, and the run IDs the rows name."""
+
+    alerts: list[RuntimeAlert] = field(default_factory=list)
+    other: list[tuple[str, RuntimeAlert]] = field(default_factory=list)
+    other_total: int = 0
+    run_ids: set[str] = field(default_factory=set)
+
+
 def load_alerts(csv_path: Path, project: Path | None) -> list[RuntimeAlert]:
     """Findings from a gate-results CSV. Rows that are not findings are left out.
 
     Without a ``project`` a finding is not matched to a source function.
     """
+    return load_results(csv_path, project, others=False).alerts
+
+
+def load_results(csv_path: Path, project: Path | None, *, others: bool = True) -> GateResults:
+    """Everything a report needs from the results file, read once so every part describes the
+    same moment. Without ``others`` the results that are not findings are skipped."""
     sites = _tool_sites(project) if project is not None else {}
-    alerts: list[RuntimeAlert] = []
+    loaded = GateResults()
+    alerts = loaded.alerts
     with csv_path.open(encoding="utf-8", newline="") as stream:
         reader = csv.DictReader(stream)
         if reader.fieldnames is None or "result_json" not in reader.fieldnames:
             raise ValueError("gate results CSV must have a result_json column")
         for row in reader:
+            if row.get("run_id"):
+                loaded.run_ids.add(row["run_id"])
             try:
                 result = json.loads(row.get("result_json") or "")
             except json.JSONDecodeError:
@@ -366,11 +394,19 @@ def load_alerts(csv_path: Path, project: Path | None) -> list[RuntimeAlert]:
                 ))
                 continue
             for finding in result.get("findings") or []:
-                if not isinstance(finding, dict) or not _shown(finding):
+                if not isinstance(finding, dict):
                     continue
                 fallback = str(result.get("gate_id") or "gate")
-                alerts.append(_alert(finding, order, sites, fallback))
-    return sort_alerts(alerts)
+                if _shown(finding):
+                    alerts.append(_alert(finding, order, sites, fallback))
+                elif others:
+                    loaded.other_total += 1
+                    if len(loaded.other) < _MAX_OTHER_ROWS:
+                        loaded.other.append(
+                            (_other_reason(finding), _alert(finding, order, sites, fallback))
+                        )
+    loaded.alerts = sort_alerts(alerts)
+    return loaded
 
 
 OTHER_REASONS = ("pass", "summary", "suppressed", "not_a_finding")
@@ -387,75 +423,42 @@ def _other_reason(finding: dict[str, Any]) -> str:
     return "not_a_finding"
 
 
-def load_other_results(
-    csv_path: Path, project: Path | None
-) -> tuple[list[tuple[str, RuntimeAlert]], int]:
-    """Every gate result the findings list leaves out: passes, per-scan summaries, findings the
-    operator's policy suppressed, and other non-findings, each with why it is not a finding.
-    Returns at most ``_MAX_OTHER_ROWS`` of them and the total."""
-    sites = _tool_sites(project) if project is not None else {}
-    rows: list[tuple[str, RuntimeAlert]] = []
-    total = 0
-    with csv_path.open(encoding="utf-8", newline="") as stream:
-        for row in csv.DictReader(stream):
-            try:
-                result = json.loads(row.get("result_json") or "")
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(result, dict) or result.get("status") == "error":
-                continue
-            order = str(row.get("order") or "")
-            for finding in result.get("findings") or []:
-                if not isinstance(finding, dict) or _shown(finding):
-                    continue
-                total += 1
-                if len(rows) < _MAX_OTHER_ROWS:
-                    fallback = str(result.get("gate_id") or "gate")
-                    rows.append((_other_reason(finding), _alert(finding, order, sites, fallback)))
-    return rows, total
-
-
 EVENT_COLUMNS = (
     "order", "timestamp", "server", "method", "stage", "name", "outcome", "duration_ms",
-    "output_bytes", "has_payload", "excerpt", "request_id", "session_id",
+    "output_bytes", "has_payload", "request_id", "session_id", "run_id",
 )
 _MAX_EVENT_ROWS = 5000
 
 
-def _run_ids(csv_path: Path) -> set[str]:
-    try:
-        with csv_path.open(encoding="utf-8", newline="") as stream:
-            return {row["run_id"] for row in csv.DictReader(stream) if row.get("run_id")}
-    except (OSError, UnicodeError, csv.Error, KeyError):
-        return set()
-
-
 def load_events(
-    events_path: Path, run_ids: set[str] | None = None
+    events_path: Path, run_ids: set[str]
 ) -> tuple[list[dict[str, str]], int, str] | None:
-    """The recorded MCP traffic from ``events.csv`` (excerpts are already masked by the proxy):
-    at most ``_MAX_EVENT_ROWS`` rows, the total, and the run ID. None when the file is absent.
-    With ``run_ids`` (the runs in the results file), rows from other runs are left out, and a
-    file that holds none of them is not this run's traffic: None."""
-    if not events_path.is_file():
+    """The recorded MCP traffic from ``events.csv``: at most ``_MAX_EVENT_ROWS`` rows, the total,
+    and the run ID when every row belongs to one run (else empty; each row keeps its own).
+
+    Only rows of ``run_ids`` (the runs in the results file) are read. None when the file is absent
+    or holds none of them, and when no run is known: traffic that cannot be tied to the results is
+    not shown. The ``excerpt`` column is left out of reports, because its masking is pattern-based
+    and can miss a secret."""
+    if not run_ids or not events_path.is_file():
         return None
     rows: list[dict[str, str]] = []
     total = 0
-    run_id = ""
+    seen: set[str] = set()
     try:
         with events_path.open(encoding="utf-8", newline="") as stream:
             for row in csv.DictReader(stream):
-                if run_ids and row.get("run_id") not in run_ids:
+                if row.get("run_id") not in run_ids:
                     continue
                 total += 1
-                run_id = run_id or _plain(row.get("run_id") or "", 200)
+                seen.add(row["run_id"])
                 if len(rows) < _MAX_EVENT_ROWS:
                     rows.append({key: _plain(row.get(key) or "", 500) for key in EVENT_COLUMNS})
     except (OSError, UnicodeError, csv.Error):
         return None
-    if run_ids and not total:
+    if not total:
         return None
-    return rows, total, run_id
+    return rows, total, _plain(seen.pop(), 200) if len(seen) == 1 else ""
 
 
 def filter_severity(alerts: list[RuntimeAlert], min_severity: str) -> list[RuntimeAlert]:
@@ -521,7 +524,7 @@ def _alert_location(location: str) -> dict[str, Any]:
         region["startColumn"] = int(match["column"])
     return {
         "physicalLocation": {
-            "artifactLocation": {"uri": match["path"]},
+            "artifactLocation": {"uri": match["path"].replace(" ", "%20")},
             "region": region,
         }
     }
@@ -761,6 +764,8 @@ class RuntimeReport:
     other_results: list[tuple[str, RuntimeAlert]] = field(default_factory=list)
     other_total: int = 0
     events: tuple[list[dict[str, str]], int, str] | None = None
+    # The alerts ``--min-severity`` left out: the gate rollup still counts them.
+    hidden_alerts: list[RuntimeAlert] = field(default_factory=list)
 
     @property
     def coverage_lines(self) -> list[str]:
@@ -784,9 +789,11 @@ def collect_runtime_report(
     anchor: Path | None = None,
     database: Path | None = None,
     database_anchor: Path | None = None,
+    full: bool = True,
 ) -> RuntimeReport | int:
     """Read the results, verify the ledger and store, and return the report, or exit code 2
-    after printing why there is nothing to report on."""
+    after printing why there is nothing to report on. Without ``full``, the parts only the JSON
+    and HTML reports show (other gate results, recorded traffic) are not read."""
     if not csv_path.is_file():
         print(f"Error: runtime results file does not exist: {csv_path}", file=sys.stderr)
         return 2
@@ -801,11 +808,11 @@ def collect_runtime_report(
             print(problem, file=sys.stderr)
             return 2
     try:
-        alerts = load_alerts(csv_path, project)
-        other_results, other_total = load_other_results(csv_path, project)
+        loaded = load_results(csv_path, project, others=full)
     except (OSError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
+    alerts = loaded.alerts
     # Which gates ran: shown with every report, even with no findings. Never changes the exit code.
     coverage, coverage_problem = read_coverage(coverage_path_for(csv_path))
     if store is not None and store.unsealed is not None and database is not None:
@@ -817,10 +824,10 @@ def collect_runtime_report(
         )
         alerts = sort_alerts([*alerts, _alert(finding, "store", {}, "ALR15")])
     shown = filter_severity(alerts, min_severity)
+    kept = {id(alert) for alert in shown}
     rows = (
-        ledger_rows(ledger, verification)
-        if ledger is not None and verification is not None
-        and verification.status != STATUS_MISSING
+        ledger_rows(verification)
+        if verification is not None and verification.status != STATUS_MISSING
         else []
     )
     return RuntimeReport(
@@ -835,9 +842,10 @@ def collect_runtime_report(
         rows=rows,
         store=store,
         database=database,
-        other_results=other_results,
-        other_total=other_total,
-        events=load_events(csv_path.parent / "events.csv", _run_ids(csv_path)),
+        other_results=loaded.other,
+        other_total=loaded.other_total,
+        events=load_events(csv_path.parent / "events.csv", loaded.run_ids) if full else None,
+        hidden_alerts=[alert for alert in alerts if id(alert) not in kept],
     )
 
 
@@ -902,9 +910,9 @@ def alert_dict(alert: RuntimeAlert) -> dict[str, Any]:
 
 def runtime_json(report: RuntimeReport, *, ledger_rows_limit: int = DEFAULT_ROWS) -> str:
     """The runtime report as JSON (``agentlatch.runtime-report/1``, see ``schema.py``)."""
-    return json.dumps(
+    return escape_surrogates(json.dumps(
         runtime_dict(report, ledger_rows_limit=ledger_rows_limit), indent=2, ensure_ascii=False
-    )
+    ))
 
 
 def _ledger_records(report: RuntimeReport, limit: int) -> dict[str, Any] | None:
@@ -986,6 +994,10 @@ def runtime_exit_code(report: RuntimeReport, fail_on: str) -> int:
 
 
 def _write_machine_report(text: str, output: Path | None, output_format: str) -> bool:
+    if output_format == "json":
+        if output is None:
+            return write_stdout(text + "\n", "json")
+        return write_private_report(text, output, "json")
     if output is None:
         print(text)
         return True

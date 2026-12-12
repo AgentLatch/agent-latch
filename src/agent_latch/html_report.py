@@ -21,21 +21,21 @@ names first, so the page does not carry the user's folder layout.
 from __future__ import annotations
 
 import base64
+import contextlib
 import copy
 import hashlib
 import json
 import os
 import re
-import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from importlib import resources
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
+from agent_latch.report import escape_surrogates, write_private
+
 DATA_TOKEN = "__AGENTLATCH_REPORT_DATA__"
 CSP_TOKEN = "__AGENTLATCH_CSP__"
-_STYLE = re.compile(r"<style>(.*?)</style>", re.DOTALL)
-_SCRIPT = re.compile(r"<script>(.*?)</script>", re.DOTALL)  # the page script; data has a type
 _ESCAPES = {
     "<": "\\u003c",
     ">": "\\u003e",
@@ -53,7 +53,7 @@ def template() -> str:
 
 def embed_json(document: Mapping[str, Any]) -> str:
     """JSON that is safe inside a script block: no character in it can end the block."""
-    text = json.dumps(document, ensure_ascii=False, separators=(",", ":"))
+    text = escape_surrogates(json.dumps(document, ensure_ascii=False, separators=(",", ":")))
     return re.sub("[<>&  ]", lambda match: _ESCAPES[match.group()], text)
 
 
@@ -61,9 +61,15 @@ def _sha256(text: str) -> str:
     return "sha256-" + base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode()
 
 
+def _inline_blocks(page: str, tag: str) -> list[str]:
+    """The text of every bare ``<tag>`` block in our own template. The data block has a type
+    attribute, so it is not one of them."""
+    return [part.split(f"</{tag}>", 1)[0] for part in page.split(f"<{tag}>")[1:]]
+
+
 def content_security_policy(page: str) -> str:
-    styles = [_sha256(match) for match in _STYLE.findall(page)]
-    scripts = [_sha256(match) for match in _SCRIPT.findall(page)]
+    styles = [_sha256(text) for text in _inline_blocks(page, "style")]
+    scripts = [_sha256(text) for text in _inline_blocks(page, "script")]
     if len(styles) != 1 or len(scripts) != 1:
         raise ValueError("the report template must hold exactly one <style> and one <script>")
     return (
@@ -105,23 +111,42 @@ def _name(text: str) -> str:
 
 
 def _keyed_name(label: str, key: Path) -> str:
-    digest = hashlib.sha256(str(key.resolve()).encode("utf-8")).hexdigest()[:8]
+    # fsencode, not utf-8: a path may hold bytes that are not valid UTF-8.
+    digest = hashlib.sha256(os.fsencode(key.resolve())).hexdigest()[:8]
     return f"{_name(label)}-{digest}.html"
 
 
-def default_path(target: Path | None, results: Path | None) -> Path | None:
-    """Where the report goes by default, or None when every choice is inside the scanned project.
+def _same_file(first: Path, second: Path) -> bool:
+    try:
+        return first.resolve() == second.resolve() or first.samefile(second)
+    except (OSError, ValueError):  # one of them does not exist
+        return False
+
+
+def _candidates(target: Path | None, results: Path | None) -> Iterable[Path]:
+    """Default places in order of preference, worked out one at a time: the home folder is looked
+    up only when the place beside the results cannot be used."""
+    if results is not None:
+        yield results.parent / REPORT_NAME
+        yield reports_dir() / _keyed_name(results.parent.name or "runtime", results)
+    elif target is not None:
+        yield reports_dir() / _keyed_name(target.name or "project", target)
+
+
+def default_path(
+    target: Path | None, results: Path | None, avoid: Iterable[Path] = ()
+) -> Path | None:
+    """Where the report goes by default, or None when no choice can be used.
 
     ``target`` is the scanned project (None for a runtime report without one) and ``results``
-    the runtime results file (None for a static scan)."""
-    candidates: list[Path] = []
-    if results is not None:
-        candidates.append(results.parent / REPORT_NAME)
-        candidates.append(reports_dir() / _keyed_name(results.parent.name or "runtime", results))
-    elif target is not None:
-        candidates.append(reports_dir() / _keyed_name(target.name or "project", target))
-    for candidate in candidates:
-        if target is None or not _inside(candidate.parent, target):
+    the runtime results file (None for a static scan). A place inside the project is never used,
+    nor is a file in ``avoid``: the run's own inputs and its ``--output``. Raises RuntimeError
+    when the home folder is needed and cannot be found."""
+    taken = list(avoid)
+    for candidate in _candidates(target, results):
+        if target is not None and _inside(candidate.parent, target):
+            continue
+        if not any(_same_file(candidate, path) for path in taken):
             return candidate
     return None
 
@@ -170,7 +195,8 @@ def _known_folders(doc: Mapping[str, Any]) -> list[tuple[str, str]]:
                 continue
             add(path.parent, "")
     add(Path.cwd(), "")
-    add(Path.home(), "~")
+    with contextlib.suppress(RuntimeError):  # no home folder: nothing of it to remove
+        add(Path.home(), "~")
     return sorted(folders.items(), key=lambda item: len(item[0]), reverse=True)
 
 
@@ -239,7 +265,7 @@ def _scrub_operator_text(doc: dict[str, Any]) -> None:
 
 
 def shareable(document: Mapping[str, Any]) -> dict[str, Any]:
-    """A copy of the document with no absolute path in it: the scan target becomes its folder
+    """A copy of the document without the absolute paths AgentLatch knows: the scan target becomes its folder
     name, the manifest a path inside it, and runtime files their run folder and name. Free text
     (messages, evidence, verdict details) loses the folders of the run's own paths, the working
     folder and the home folder, so an error that quotes a full path does not carry it."""
@@ -267,8 +293,9 @@ def shareable(document: Mapping[str, Any]) -> dict[str, Any]:
             rows += list(other.get("rows") or [])
         for row in rows:
             if isinstance(row, dict):
-                for key in ("location", "source"):
-                    row[key] = _short_path(row.get(key))
+                row["location"] = _short_path(row.get("location"))
+                if isinstance(row.get("source"), dict):
+                    row["source"]["path"] = _short_path(row["source"].get("path"))
     doc = _scrub(doc, folders)
     _scrub_operator_text(doc)
     return doc
@@ -277,21 +304,9 @@ def shareable(document: Mapping[str, Any]) -> dict[str, Any]:
 def write_html(document: Mapping[str, Any], path: Path) -> Path:
     """Write the report for ``document`` to ``path`` with mode 0600 and return the absolute path.
 
-    The page goes to a temporary file in the same folder that is then renamed over ``path``, so a
-    reader never sees half a file and a link planted at ``path`` is replaced, never followed."""
+    The file appears whole or not at all, and a link planted at ``path`` is replaced, never
+    followed (``report.write_private``)."""
     page = render_html(shareable(document))
     path = path.expanduser().absolute()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(prefix=".agent-latch-", suffix=".html", dir=path.parent)
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
-            stream.write(page)
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, path)
-    except BaseException:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
+    write_private(page, path)
     return path

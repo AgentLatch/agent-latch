@@ -535,7 +535,7 @@ These layers will remain clearly distinguished: detecting a risky pattern is not
 - Scans run locally. They do not call an LLM or upload your source code.
 - The one exception is the opt-in dependency audit (`--dependencies`), which sends package names and versions to an advisory service. See [Dependency audit](https://github.com/AgentLatch/agent-latch/blob/main/docs/getting-started.md#dependency-audit).
 - Detected secret values are redacted from evidence, but reports still include paths, line numbers, and code context. Review them before sharing.
-- Each run writes an HTML report to your machine (`~/agent-latch/reports/`, or beside the runtime results), never inside the scanned project, with mode `0600` and without absolute paths. It loads nothing from the network. `--no-html` turns it off.
+- Each run writes an HTML report to your machine (`~/agent-latch/reports/`, or beside the runtime results), never inside the scanned project, with mode `0600` and with the run's own paths shortened. It loads nothing from the network. `--no-html` turns it off.
 - Every folder and every text file under the target is scanned, and no manifest is required. Only `.git`, installed environments (a folder with `pyvenv.cfg`, or an installed `node_modules`), symlinks, binary files, and files over 1 MB are skipped.
 - The runtime proxy and importer write only to local files and send nothing anywhere. Their logs can hold tool arguments and output: secrets are masked by pattern, which can miss unusual formats, so keep `runtime-logs/` local and private (files are created with mode `0600`). `--database` adds another local file, SQLite, with the same rule: it can hold payloads, it is created with mode `0600` on macOS and Linux, and it is written only when you pass the flag.
 

@@ -48,6 +48,14 @@ def _data_block(page: str) -> str:
                      page, re.DOTALL).group(1)
 
 
+def _inline(page: str, tag: str) -> str:
+    """The text of the page's one bare ``<tag>`` block (the data block has a type attribute)."""
+    opening = f"<{tag}>"
+    assert page.lower().count(opening) == 1
+    start = page.index(opening) + len(opening)
+    return page[start:page.index(f"</{tag}>", start)]
+
+
 def test_the_page_carries_the_document_unchanged() -> None:
     document = build_assessment(_static(), None)
     page = render_html(document)
@@ -70,8 +78,7 @@ def test_the_csp_allows_only_the_page_own_style_and_script() -> None:
     policy = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', page).group(1)
     assert policy.startswith("default-src 'none'")
     assert "unsafe-inline" not in policy and "http" not in policy
-    style = re.search(r"<style>(.*?)</style>", page, re.DOTALL).group(1)
-    script = re.search(r"<script>(.*?)</script>", page, re.DOTALL).group(1)
+    style, script = _inline(page, "style"), _inline(page, "script")
     for kind, body in (("style-src", style), ("script-src", script)):
         digest = base64.b64encode(hashlib.sha256(body.encode("utf-8")).digest()).decode()
         assert f"{kind} 'sha256-{digest}'" in policy
@@ -260,7 +267,7 @@ def test_format_html_on_stdout_is_utf8_and_keeps_its_script_hash(
     raw = capfdbinary.readouterr().out
     assert b"\r\n" not in raw
     page = raw.decode("utf-8")  # strict: the page declares UTF-8
-    script = re.search(r"<script>(.*?)</script>", page, re.DOTALL).group(1)
+    script = _inline(page, "script")
     digest = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode()
     assert f"'sha256-{digest}'" in page
 
@@ -317,3 +324,126 @@ def test_the_link_is_blue_on_a_terminal_only(monkeypatch, plain, no_color, color
     text = terminal.getvalue()
     assert uri in text and text.count("\n") == 1  # never broken over two lines
     assert ("94m" in text) is colored
+
+
+# ---------------------------------------------------------------- review of PR 127
+
+
+def test_the_default_page_never_replaces_the_requested_output(tmp_path: Path) -> None:
+    csv_path = _results(tmp_path / "run")
+    output = csv_path.parent / "report.html"
+    main(["--runtime-result", str(csv_path), "--format", "json", "--output", str(output)])
+    assert json.loads(output.read_text(encoding="utf-8"))["report_schema"].startswith("agentlatch")
+    assert len(_reports()) == 1  # the page went to the reports folder instead
+
+
+def test_the_default_page_never_replaces_an_input(tmp_path: Path) -> None:
+    csv_path = _results(tmp_path / "run")
+    odd = csv_path.rename(csv_path.with_name("report.html"))
+    before = odd.read_bytes()
+    main(["--runtime-result", str(odd), "--plain"])
+    assert odd.read_bytes() == before and len(_reports()) == 1
+
+
+def test_a_page_with_no_free_place_is_skipped(tmp_path: Path, capsys) -> None:
+    project = _project(tmp_path)
+    main(["scan", str(project), "--plain"])
+    page = _reports()[0]
+    capsys.readouterr()
+    assert main(["scan", str(project), "--format", "json", "--output", str(page)]) == 0
+    assert json.loads(page.read_text(encoding="utf-8"))["scan_target"]
+    assert "is a file of this run" in capsys.readouterr().err
+
+
+def test_a_missing_home_folder_never_changes_the_exit_code(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    def no_home() -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    project, csv_path = _project(tmp_path), _results(tmp_path / "run")
+    monkeypatch.setattr(Path, "home", no_home)
+    assert main(["scan", str(project), "--fail-on", "high", "--plain"]) == 1
+    assert "Warning: could not write the HTML report" in capsys.readouterr().err
+    main(["--runtime-result", str(csv_path), "--plain"])  # the sibling needs no home folder
+    assert (csv_path.parent / "report.html").is_file()
+
+
+@pytest.mark.parametrize("output_format", ["html", "json"])
+def test_a_report_stdout_cannot_take_exits_2(
+    tmp_path: Path, capsys, monkeypatch, output_format: str
+) -> None:
+    class Full(io.StringIO):
+        def write(self, text: str) -> int:
+            raise OSError(28, "No space left on device")
+
+    csv_path = _results(tmp_path / "run")
+    monkeypatch.setattr("sys.stdout", Full())
+    assert main(["--runtime-result", str(csv_path), "--format", output_format]) == 2
+    assert f"could not write the {output_format} report to stdout" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("combined", [False, True])
+def test_a_runtime_json_file_is_private_and_whole(tmp_path: Path, combined: bool) -> None:
+    csv_path, output = _results(tmp_path / "run"), tmp_path / "out.json"
+    scope = ["scan", str(_project(tmp_path))] if combined else []
+    main([*scope, "--runtime-result", str(csv_path), "--format", "json", "--output", str(output)])
+    json.loads(output.read_text(encoding="utf-8"))
+    assert not list(tmp_path.glob(".agent-latch-*"))
+    if os.name == "posix":
+        assert stat.S_IMODE(output.stat().st_mode) == 0o600
+
+
+def test_json_on_stdout_is_utf8_whatever_the_console(
+    tmp_path: Path, capfdbinary: pytest.CaptureFixture[bytes]
+) -> None:
+    csv_path = _results(tmp_path / "run", [{"order": "1", "gate_id": "GATEX", "result": {
+        "gate_id": "GATEX", "status": "ok", "findings": [
+            {"rule_id": "GATEX-001", "outcome": "FAIL", "severity": "low", "message": "\u2192 \u65e5"},
+        ]}}])
+    main(["--runtime-result", str(csv_path), "--format", "json"])
+    raw = capfdbinary.readouterr().out
+    assert "\u2192 \u65e5".encode() in raw
+    json.loads(raw.decode("utf-8"))
+
+
+def test_undecodable_file_names_do_not_break_the_page(tmp_path: Path) -> None:
+    from agent_latch.html_report import _keyed_name
+
+    document = build_assessment(_static("bad \udc80 name"), None)
+    page = render_html(document)
+    page.encode("utf-8")
+    assert json.loads(_data_block(page)) == document
+    key = tmp_path / "ordinary"
+    digest = hashlib.sha256(str(key.resolve()).encode("utf-8")).hexdigest()[:8]
+    assert _keyed_name("x", key) == f"x-{digest}.html"  # existing pages keep their name
+
+
+def test_a_runtime_source_path_is_shortened_and_keeps_its_line(tmp_path: Path) -> None:
+    path = (tmp_path / "pkg" / "tool.py").as_posix()
+    row = {"location": f"{path}:4:2", "source": {"path": path, "line": 4, "column": 2}}
+    shared = shareable({"static": None, "runtime": {"findings": [row]}})
+    assert shared["runtime"]["findings"][0] == {
+        "location": "tool.py:4:2", "source": {"path": "tool.py", "line": 4, "column": 2},
+    }
+
+
+def test_the_manifest_endpoint_never_carries_a_credential(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    secret = "s3cr3t-value"
+    (project / "agent-manifest.yaml").write_text(
+        "name: demo\ntools:\n"
+        f"  - name: a\n    endpoint: https://user:{secret}@a.example:8443/{secret}?key={secret}\n"
+        f"  - name: b\n    url: b.example/{secret}\n"
+        f"  - name: c\n    server: run --token {secret}\n",
+        encoding="utf-8",
+    )
+    main(["scan", str(project), "--plain"])
+    page = _reports()[0].read_text(encoding="utf-8")
+    assert secret not in page
+    evidence = [f["evidence"] for f in json.loads(_data_block(page))["static"]["findings"]
+                if f["rule_id"].endswith("MAN003")]
+    assert [text.split("; auth")[0] for text in evidence] == [
+        "tool 'a' endpoint: https://a.example:8443", "tool 'b' url: b.example",
+        "tool 'c' server: <not shown>",
+    ]

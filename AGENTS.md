@@ -78,7 +78,7 @@ src/agent_latch/
   sandbox.py      # ALR06 unsafe deserialization and unsandboxed code, ALR11-S01 trust_remote_code
   scope.py        # ALR17-S01 model-chosen URL (SSRF) and ALR17-S02 model-chosen path (traversal) in model-exposed tools; reuses agent_code's tool detection
   scan_coverage.py # ScanCoverage: files read, skipped (by reason) and not parsed; shown in every report, never changes findings or exit codes
-  schema.py       # JSON Schemas: static `agentlatch.report/1`, runtime `agentlatch.runtime-report/1`, combined `agentlatch.assessment/1`; `python -I -m agent_latch.schema [report|runtime|assessment] > docs/<name>-schema.json`
+  schema.py       # JSON Schemas: static `agentlatch.report/1`, runtime `agentlatch.runtime-report/1`, combined `agentlatch.assessment/1`; `python -I -m agent_latch.schema > docs/report-schema.json`, `python -I -m agent_latch.schema runtime > docs/runtime-report-schema.json`, `python -I -m agent_latch.schema assessment > docs/assessment-schema.json`
   assessment.py   # combined run (`scan PROJECT --runtime-result CSV`): both reports embedded unchanged, plus a per-gate rollup (state per side) and ungated counts
   html_report.py  # self-contained HTML report: the assessment JSON embedded and escaped, a hash-based CSP, no network; templates/report.html is the page
   astutil.py      # cached ast.walk shared by the rule modules

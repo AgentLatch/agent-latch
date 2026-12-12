@@ -55,7 +55,7 @@ def _last(name: str | None) -> str:
     return name.rsplit(".", 1)[-1] if name else ""
 
 
-def _redacted_url(parts: SplitResult) -> str:
+def redacted_url(parts: SplitResult) -> str:
     """scheme://host[:port] for a parsed URL, without userinfo, path, query or fragment.
 
     A URL can carry a password in its userinfo or a token in its query string, so only the parts
@@ -93,7 +93,7 @@ def _endpoint_checks(tree: ast.Module, path: str) -> list[Finding]:
             if host in _LOOPBACK_HOSTS:
                 continue
             callee = _last(_dotted(node.func)) or "call"
-            endpoint = _redacted_url(parts)
+            endpoint = redacted_url(parts)
             findings.append(
                 Finding(
                     rule_id="ALR12-S01",

@@ -169,13 +169,18 @@ def _type_ok(value: Any, name: str) -> bool:
     }[name]
 
 
+def _same_json(left: Any, right: Any) -> bool:
+    """JSON equality for scalars: Python calls ``True == 1``, but JSON does not."""
+    return isinstance(left, bool) == isinstance(right, bool) and left == right
+
+
 def validate(value: Any, node: dict[str, Any], root: dict[str, Any], where: str = "$") -> None:
     """The small part of JSON Schema the report schema uses, so the tests need no dependency."""
     if "$ref" in node:
         target: Any = root
         for part in node["$ref"].removeprefix("#/").split("/"):
             target = target[part]
-        return validate(value, target, root, where)
+        validate(value, target, root, where)  # then the keywords beside $ref
     if "anyOf" in node:
         problems = []
         for option in node["anyOf"]:
@@ -187,9 +192,9 @@ def validate(value: Any, node: dict[str, Any], root: dict[str, Any], where: str 
                 break
         else:
             raise SchemaError(f"{where}: matches no anyOf option: {problems}")
-    if "const" in node and value != node["const"]:
+    if "const" in node and not _same_json(value, node["const"]):
         raise SchemaError(f"{where}: expected {node['const']!r}, got {value!r}")
-    if "enum" in node and value not in node["enum"]:
+    if "enum" in node and not any(_same_json(value, option) for option in node["enum"]):
         raise SchemaError(f"{where}: {value!r} not in {node['enum']}")
     if "type" in node:
         names = node["type"] if isinstance(node["type"], list) else [node["type"]]

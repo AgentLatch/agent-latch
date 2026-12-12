@@ -23,12 +23,16 @@ from agent_latch.html_report import default_path, render_html, shareable, write_
 from agent_latch.manifest import ManifestError, find_manifest, scan_manifest
 from agent_latch.owasp import OWASP_AGENTIC_TITLE, category_label, coverage, coverage_status
 from agent_latch.report import (
+    escape_surrogates,
+    finding_dict,
     json_report,
     report_dict,
     sarif_report,
     severity_sort_key,
     text_report,
+    write_private_report,
     write_report_file,
+    write_stdout,
 )
 from agent_latch.rules import (
     DependencyAuditError,
@@ -37,6 +41,8 @@ from agent_latch.rules import (
     scan_project_with_coverage,
 )
 from agent_latch.runtime.results import (
+    RuntimeReport,
+    alert_dict,
     collect_runtime_report,
     print_runtime_summary,
     render_runtime_report,
@@ -494,6 +500,8 @@ class StaticScan:
     suppressed: int
     hidden: int
     min_severity: str
+    # What ``--min-severity`` left out: the gate rollup still counts it.
+    hidden_findings: list[Finding]
 
     @property
     def manifest_text(self) -> str | None:
@@ -571,7 +579,8 @@ def run_static_scan(args: argparse.Namespace) -> StaticScan | int:
         return 2
     base = target if target.is_dir() else target.parent
     findings, suppressed = filter_findings(findings, base, ignore_rules, inline=args.project_ignores)
-    findings, hidden = filter_min_severity(findings, args.min_severity)
+    kept, hidden = filter_min_severity(findings, args.min_severity)
+    shown = {id(finding) for finding in kept}
     if not args.project_ignores and ignore_file is None and (base / IGNORE_FILE).is_file():
         print(
             f"Note: {IGNORE_FILE} in the scanned project was not applied. "
@@ -581,12 +590,13 @@ def run_static_scan(args: argparse.Namespace) -> StaticScan | int:
     return StaticScan(
         target=target,
         manifest=manifest,
-        findings=findings,
+        findings=kept,
         scan_coverage=scan_coverage,
         dependency_manifests=dependency_manifests,
         suppressed=suppressed,
         hidden=hidden,
         min_severity=args.min_severity,
+        hidden_findings=[finding for finding in findings if id(finding) not in shown],
     )
 
 
@@ -626,6 +636,23 @@ def combined_exit_code(*codes: int) -> int:
     return 1 if 1 in codes else 0
 
 
+def _hidden(scan: StaticScan | None, runtime: RuntimeReport | None) -> dict[str, list[dict]]:
+    """The findings ``--min-severity`` left out, as the gate rollup takes them."""
+    return {
+        "hidden_static": [finding_dict(f) for f in scan.hidden_findings] if scan else [],
+        "hidden_runtime": [alert_dict(a) for a in runtime.hidden_alerts] if runtime else [],
+    }
+
+
+def _run_files(args: argparse.Namespace) -> list[Path]:
+    """Every file this run was given or wrote, which the default HTML page must not replace."""
+    named = (
+        args.path, args.output, args.runtime_result, args.ledger, args.anchor, args.database,
+        args.database_anchor, args.config, args.ignore_file,
+    )
+    return [Path(value).expanduser() for value in named if value]
+
+
 def _finish_html(
     args: argparse.Namespace,
     code: int,
@@ -634,6 +661,7 @@ def _finish_html(
     runtime: dict | None,
     target: Path | None,
     results: Path | None,
+    hidden: dict[str, list[dict]],
 ) -> int:
     """Write the HTML report for this run and print its link as the last line; return the exit
     code. The default file is an extra: failing to write it warns and keeps ``code``. With
@@ -642,25 +670,25 @@ def _finish_html(
     if code == 2 or (args.no_html and not explicit):
         return code
     document = build_assessment(
-        static, runtime, result=run_result(static, runtime, fail_on=args.fail_on, exit_code=code)
+        static, runtime, **hidden,
+        result=run_result(static, runtime, fail_on=args.fail_on, exit_code=code),
     )
     if explicit and not args.output:
         # Bytes, not text: the page declares UTF-8 and its CSP hashes the exact script, so the
         # console code page (cp1252 on Windows) or \r\n line endings would break both.
-        page = render_html(shareable(document)).encode("utf-8")
-        sys.stdout.flush()
-        buffer = getattr(sys.stdout, "buffer", None)
-        if buffer is None:
-            sys.stdout.write(page.decode("utf-8"))
-        else:
-            buffer.write(page)
-            buffer.flush()
-        return code
-    path = Path(args.output).expanduser() if explicit else default_path(target, results)
+        return code if write_stdout(render_html(shareable(document)), "html") else 2
+    if explicit:
+        path: Path | None = Path(args.output).expanduser()
+    else:
+        try:
+            path = default_path(target, results, avoid=_run_files(args))
+        except (OSError, RuntimeError) as error:
+            print(f"Warning: could not write the HTML report: {error}", file=sys.stderr)
+            return code
     if path is None:
         print(
             "Note: no HTML report was written: its default location is inside the scanned"
-            " project. Use --format html --output FILE to choose a place.",
+            " project, or is a file of this run. Use --format html --output FILE to choose a place.",
             file=sys.stderr,
         )
         return code
@@ -702,12 +730,19 @@ def _runtime_paths(args: argparse.Namespace) -> dict:
     }
 
 
+def _needs_full_report(args: argparse.Namespace) -> bool:
+    """Whether this run writes JSON or HTML, the only reports with the recorded traffic."""
+    return args.format in {"json", "html"} or not args.no_html
+
+
 def _runtime_main(args: argparse.Namespace) -> int:
     """``agent-latch --runtime-result CSV``: the runtime report alone. Nothing is scanned, so the
     HTML report always goes beside the results file."""
+    if not _check_min_severity(args):
+        return 2
     runtime = collect_runtime_report(
         Path(args.runtime_result).expanduser(), Path(args.path).expanduser().resolve(),
-        min_severity=args.min_severity, **_runtime_paths(args),
+        min_severity=args.min_severity, full=_needs_full_report(args), **_runtime_paths(args),
     )
     if isinstance(runtime, int):
         return runtime
@@ -727,7 +762,7 @@ def _runtime_main(args: argparse.Namespace) -> int:
         return code
     return _finish_html(
         args, code, static=None, runtime=runtime_dict(runtime, ledger_rows_limit=args.ledger_rows),
-        target=None, results=runtime.csv_path,
+        target=None, results=runtime.csv_path, hidden=_hidden(None, runtime),
     )
 
 
@@ -754,10 +789,11 @@ def _combined_main(args: argparse.Namespace) -> int:
         return scan
     runtime = collect_runtime_report(
         Path(args.runtime_result).expanduser(), scan.target,
-        min_severity=args.min_severity, **_runtime_paths(args),
+        min_severity=args.min_severity, full=_needs_full_report(args), **_runtime_paths(args),
     )
     if isinstance(runtime, int):
         return runtime
+    hidden = _hidden(scan, runtime)
     if args.format == "json":
         if runtime.ledger_missing:
             return runtime_exit_code(runtime, args.fail_on)  # prints why, exit 2
@@ -768,17 +804,18 @@ def _combined_main(args: argparse.Namespace) -> int:
             runtime_exit_code(runtime, args.fail_on),
         )
         result = run_result(static, runtime_doc, fail_on=args.fail_on, exit_code=code)
-        document = build_assessment(static, runtime_doc, result=result)
-        text = json.dumps(document, indent=2, ensure_ascii=False)
+        document = build_assessment(static, runtime_doc, result=result, **hidden)
+        text = escape_surrogates(json.dumps(document, indent=2, ensure_ascii=False))
         count = len(scan.findings) + len(runtime.alerts)
         if args.output:
-            if not write_report_file(text, Path(args.output).expanduser(), "json", count):
+            if not write_private_report(text, Path(args.output).expanduser(), "json", count):
                 return 2
         else:
-            print(text)
+            if not write_stdout(text + "\n", "json"):
+                return 2
             print_runtime_summary(runtime)  # the report is on stdout; the verdicts go to stderr
         return _finish_html(args, code, static=static, runtime=runtime_doc,
-                            target=scan.target, results=runtime.csv_path)
+                            target=scan.target, results=runtime.csv_path, hidden=hidden)
     if args.format == "html" and not args.output:
         # The page is on stdout, so the reports' summaries go to stderr.
         if runtime.ledger_missing:
@@ -800,7 +837,7 @@ def _combined_main(args: argparse.Namespace) -> int:
     return _finish_html(
         args, code, static=report_dict(**scan.report_kwargs()),
         runtime=runtime_dict(runtime, ledger_rows_limit=args.ledger_rows),
-        target=scan.target, results=runtime.csv_path,
+        target=scan.target, results=runtime.csv_path, hidden=hidden,
     )
 
 
@@ -856,7 +893,7 @@ def main(argv: list[str] | None = None) -> int:
             print(report)
     code = static_exit_code(scan.findings, args.fail_on)
     return _finish_html(args, code, static=report_dict(**scan.report_kwargs()), runtime=None,
-                        target=scan.target, results=None)
+                        target=scan.target, results=None, hidden=_hidden(scan, None))
 
 
 if __name__ == "__main__":

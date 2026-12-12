@@ -8,9 +8,11 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
+from agent_latch.endpoints import redacted_url
 from agent_latch.findings import Finding
 from agent_latch.prompts import check_prompt_text
 from agent_latch.rules import MANIFEST_NAMES, scan_secrets
@@ -161,7 +163,7 @@ def _check_tool(tool: _LineDict, path: str) -> list[Finding]:
 
     endpoint_key = next((key for key in _ENDPOINT_KEYS if key in tool), None)
     if endpoint_key:
-        endpoint = str(tool.get(endpoint_key))
+        endpoint = _shown_endpoint(str(tool.get(endpoint_key)))
         if "auth" not in tool:
             explicit = False
             missing = True
@@ -189,6 +191,21 @@ def _check_tool(tool: _LineDict, path: str) -> list[Finding]:
                 )
             )
     return findings
+
+
+def _shown_endpoint(value: str) -> str:
+    """The endpoint for evidence: scheme, host and port only. A URL can carry a password in its
+    userinfo or a token in its path or query, and a command line can carry either."""
+    has_scheme = "://" in value
+    try:
+        parts = urlsplit(value if has_scheme else f"//{value}")
+        host = parts.hostname
+    except ValueError:
+        host = None
+    if not host or any(ch.isspace() for ch in host):
+        return "<not shown>"
+    shown = redacted_url(parts)
+    return shown if has_scheme else shown.removeprefix("://")
 
 
 _check_prompt_text = check_prompt_text

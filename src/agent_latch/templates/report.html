@@ -176,7 +176,7 @@ ul.plain li { font: 0.78rem/1.7 var(--mono); color: var(--ink-soft); word-break:
 .ledger td { font: 0.78rem/1.5 var(--mono); white-space: nowrap; }
 .events td, .results td.m { font: 0.74rem/1.5 var(--mono); }
 .events td { white-space: nowrap; }
-.events td.excerpt { white-space: normal; word-break: break-word; min-width: 16rem; color: var(--ink-soft); }
+.events td.request { white-space: normal; word-break: break-word; min-width: 16rem; color: var(--ink-soft); }
 .scroll { overflow-x: auto; }
 .gates .refs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .gates .refs .tag { font-size: 0.6rem; padding: 1px 6px; }
@@ -471,6 +471,12 @@ footer a:hover { color: var(--paper); }
   if (runtimeReport && runtimeReport.audit_trail) { verdicts.push(["Trace ledger", runtimeReport.audit_trail]); }
   var store = runtimeReport && runtimeReport.event_store;
   if (store && store.verification) { verdicts.push(["Event store", store.verification]); }
+  // One verdict for the whole trail: failed, then not checked, then not anchored, then intact.
+  function auditRank(v) { return v.failed ? 3 : v.status === "missing" ? 2 : v.status === "intact" ? 0 : 1; }
+  var worst = verdicts.map(function (v) { return v[1]; }).reduce(function (a, b) {
+    return a && auditRank(a) >= auditRank(b) ? a : b;
+  }, null);
+  var unsealed = Boolean(store && !store.sealed);
   var auditTile = add(tiles, "div", "tile" + (runtimeReport ? "" : " off"));
   add(auditTile, "div", "kicker", "Audit trail");
   if (!runtimeReport) {
@@ -483,8 +489,6 @@ footer a:hover { color: var(--paper); }
     add(auditTile, "div", "word t-none", "Not checked");
     add(auditTile, "div", "small", "No ledger was given, so the record was not verified.");
   } else {
-    var worst = verdicts[0][1];
-    verdicts.forEach(function (v) { if (v[1].failed) { worst = v[1]; } });
     add(auditTile, "div", "word t-" + auditTone(worst), AUDIT_LABEL[worst.status] || sentence(worst.status));
     verdicts.forEach(function (v) {
       add(auditTile, "div", "small", v[0] + ": " + plural(v[1].records || 0, "record") + ", " +
@@ -525,7 +529,7 @@ footer a:hover { color: var(--paper); }
     var pill = add(cell, "span", "badge st-" + state, text);
     if (side.detail) { pill.title = side.detail; }
     // A side missing from the whole run is said once, in its column header.
-    if (side.detail && EXPLAIN[state] && report) { add(cell, "div", "why", side.detail); }
+    if (side.detail && (EXPLAIN[state] || state === "findings") && report) { add(cell, "div", "why", side.detail); }
   }
   gates.forEach(function (gate) {
     var row = add(body, "tr");
@@ -653,7 +657,9 @@ footer a:hover { color: var(--paper); }
         fact("Evidence", f.evidence);
         fact("Tool", f.entity);
         fact("Event", f.eventOrder ? "#" + f.eventOrder : "");
-        if (f.source && f.source !== f.where) { fact("Source", f.source); }
+        var source = f.source && f.source.path ?
+          [f.source.path, f.source.line, f.source.column].filter(Boolean).join(":") : "";
+        if (source !== f.where) { fact("Source", source); }
         if (f.recordedGate && f.recordedGate !== f.gate) { fact("Recorded by", f.recordedGate); }
         Object.keys(f.details).forEach(function (key) { fact(sentence(words(key)), f.details[key]); });
         fact("Fingerprint", f.fingerprint);
@@ -803,8 +809,10 @@ footer a:hover { color: var(--paper); }
 
     var records = runtimeReport.ledger_records;
     var auditBadge = { ok: "st-no_findings", warn: "st-inconclusive", bad: "st-findings", none: "st-not_run" };
-    var audit = details("Audit trail", verdicts.length ? (AUDIT_LABEL[verdicts[0][1].status] || "") : "not checked", verdicts.length > 0,
-      verdicts.length ? auditBadge[auditTone(verdicts[0][1])] : "st-not_run");
+    var audit = details("Audit trail",
+      unsealed ? "Unsealed" : worst ? AUDIT_LABEL[worst.status] || sentence(worst.status) : "not checked",
+      unsealed || verdicts.length > 0,
+      unsealed ? auditBadge.bad : worst ? auditBadge[auditTone(worst)] : "st-not_run");
     if (!verdicts.length && !(store && !store.sealed)) {
       add(audit, "p", "", "No ledger or event store was given, so the record of this run was not verified.");
     }
@@ -895,13 +903,13 @@ footer a:hover { color: var(--paper); }
     var eventBox = details("Recorded traffic", events ? plural(events.total, "event") : "not found",
       false, events ? "" : "st-not_run");
     if (!events) {
-      add(eventBox, "p", "", "No events.csv was found beside the results file, so the traffic is not listed.");
+      add(eventBox, "p", "", "No events.csv of this run was found beside the results file, so the traffic is not listed.");
     } else {
-      add(eventBox, "p", "", "Every MCP message the proxy recorded, in order. Excerpts were masked when they " +
-        "were recorded; secret values are never shown.");
+      add(eventBox, "p", "", "Every MCP message the proxy recorded, in order. Message content is not shown; " +
+        "events.csv beside the results file has a short excerpt of each.");
       var et = add(add(eventBox, "div", "scroll"), "table", "events");
       var eh = add(et, "tr");
-      ["#", "Time", "Server", "Method", "Stage", "Tool", "Outcome", "ms", "Bytes", "Excerpt"].forEach(function (h) { add(eh, "th", "", h); });
+      ["#", "Time", "Server", "Method", "Stage", "Tool", "Outcome", "ms", "Bytes", "Request"].forEach(function (h) { add(eh, "th", "", h); });
       list(events.rows).forEach(function (row) {
         var r = add(et, "tr");
         add(r, "td", "", row.order);
@@ -913,9 +921,9 @@ footer a:hover { color: var(--paper); }
         add(r, "td", row.outcome && row.outcome !== "ok" ? "t-bad" : "", row.outcome);
         add(r, "td", "", row.duration_ms);
         add(r, "td", "", row.output_bytes);
-        var ex = add(r, "td", "excerpt", row.excerpt);
-        ex.title = "request " + (row.request_id || "-") + " · session " + (row.session_id || "-") +
-          " · payload " + (row.has_payload || "-");
+        add(r, "td", "request", [row.request_id, row.session_id && "session " + row.session_id,
+          row.has_payload === "yes" ? "payload recorded" : "",
+          !events.run_id && row.run_id ? "run " + row.run_id : ""].filter(Boolean).join(" · "));
       });
       if (events.total > list(events.rows).length) {
         add(eventBox, "p", "muted", (events.total - list(events.rows).length) + " more events not listed; see events.csv.");

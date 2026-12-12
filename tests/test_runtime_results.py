@@ -502,3 +502,30 @@ def test_the_runtime_report_validates_with_a_full_json_schema_implementation(
                        "json", "--ledger", str(ledger), "--anchor", str(anchor))
     jsonschema.Draft202012Validator.check_schema(schema.RUNTIME_SCHEMA)
     jsonschema.validate(data, schema.RUNTIME_SCHEMA, cls=jsonschema.Draft202012Validator)
+
+
+@pytest.mark.parametrize(
+    ("location", "source"),
+    [
+        ("my tools/a b.py:3:7", {"path": "my tools/a b.py", "line": 3, "column": 7}),
+        ("pkg/given.py:4", {"path": "pkg/given.py", "line": 4, "column": None}),
+        ("C:/a b/x.py:9", {"path": "C:/a b/x.py", "line": 9, "column": None}),
+        ("demo server/tool #4", None),
+        ("event #12", None),
+    ],
+)
+def test_a_source_path_may_hold_spaces(location: str, source: dict | None) -> None:
+    from agent_latch.runtime.results import _source
+
+    assert _source(location) == source
+
+
+def test_blocks_appended_after_the_check_are_not_shown_as_ok(tmp_path: Path) -> None:
+    from agent_latch.runtime.ledger import verify_ledger
+    from agent_latch.runtime.ledger.report import ledger_rows
+
+    _, ledger, _ = _sealed(tmp_path)
+    verification = verify_ledger(ledger)
+    with ledger.open("a", encoding="utf-8") as stream:
+        stream.write(ledger.read_text(encoding="utf-8").splitlines()[-1] + "\n")
+    assert len(ledger_rows(verification)) == verification.blocks == 2

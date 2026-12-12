@@ -26,7 +26,11 @@ The page covers everything the terminal prints after a scan, plus the detail tha
 | 01 Summary | Static and runtime finding counts by severity, the audit-trail verdict, and how many gates have findings or are inconclusive. Coverage notes and gate errors are counted apart from findings. |
 | 02 Gates | One row per gate (`ALR01`–`ALR17`): its outcome, its detectors, its OWASP and EU AI Act references, and a state for the static scan and the runtime. The states are `findings`, `no findings`, `inconclusive`, `no checks` and `not run`. |
 | 03 Findings | Every finding, most severe first, with search and filters by source, severity and gate. Each finding has its rule, location, message, OWASP categories, gate and evidence. A static finding also has its confidence and verdict. A runtime finding also has its outcome, tool, event, the gate's own fields and its fingerprint. |
-| 04 Details | Run information (versions, report formats, targets, suppressed and hidden counts, run ID, monitor-only mode). Files scanned (what was read, skipped and why, files that did not parse). The dependency audit. The runtime gates that ran, with their events, errors and plugin package. The audit trail, record by record, with the head and anchor digests. Gate results that are not findings (passes, per-scan summaries, results suppressed by policy). The recorded MCP traffic from `events.csv`. The OWASP Agentic Top 10 mapping with the static rules for each category. |
+| 04 Details | Run information (versions, report formats, targets, suppressed and hidden counts, run ID, monitor-only mode). Files scanned (what was read, skipped and why, files that did not parse). The dependency audit. The runtime gates that ran, with their events, errors and plugin package. The audit trail, record by record, with the head and anchor digests. Gate results that are not findings (passes, per-scan summaries, results suppressed by policy). The recorded MCP traffic from `events.csv`, without message excerpts. The OWASP Agentic Top 10 mapping with the static rules for each category. |
+
+`--min-severity` decides which findings the page lists. The gate table still counts the ones it left out and says how many, so a gate is never shown as clean because its findings were hidden.
+
+The traffic is read only from `events.csv` beside the results file, and only rows of the same run are shown. If you moved it with `import-logs --events-csv`, put a copy there under that name.
 
 A gate with no findings means only that its checks found nothing. It does not mean the agent is safe, and the page says so. Neither does a page with no findings.
 
@@ -41,6 +45,7 @@ A gate with no findings means only that its checks found nothing. It does not me
 The file is never written inside the scanned project, so it cannot end up in a commit or in the next scan. A runtime report on its own scans no project: it reads the optional `PATH` only to match tool names to functions, so its page always goes beside the results. For a static scan or a combined run:
 
 - When the runtime results are inside the project (for example a `runtime-logs/` folder in the repository), the page goes to `~/agent-latch/reports/` instead.
+- When `report.html` is itself a file of this run (the `--output` of another format, or an input such as `--ledger`), the page also goes to `~/agent-latch/reports/`. The default page never replaces such a file.
 - When that folder is inside the project too, for example when you scan your home folder, no page is written. A note says so. Choose a place with `--format html --output FILE`.
 
 ## Options
@@ -72,9 +77,9 @@ The HTML page is a view of that same assessment document, so a dashboard can rea
 
 - **Self-contained.** The style and script are inside the page. It loads no fonts, scripts or images from the network, and a Content-Security-Policy built from hashes allows nothing else to load or run (`default-src 'none'`). Links in the footer only open when you click them.
 - **Scanned text stays text.** Paths, evidence and messages come from the scanned project, which may be hostile. The data is embedded as escaped JSON and written to the page as plain text, so it cannot add markup or script.
-- **No absolute paths.** The scan target becomes its folder name and the manifest a path inside it. The results file becomes `run-folder/gate-results.csv`, and the ledger and event store keep only their file names. Folders of the run's own files, the working folder and your home folder are removed from messages and evidence, and audit-trail and gate-coverage messages keep only file names. The page does not show your user name or folder layout. Code quoted in a finding's evidence is left as written, so a path the project itself contains still appears.
+- **Known paths are shortened.** The scan target becomes its folder name and the manifest a path inside it. The results file becomes `run-folder/gate-results.csv`, and the ledger and event store keep only their file names. Folders of the run's own files, the working folder and your home folder are removed from messages and evidence, and audit-trail and gate-coverage messages keep only file names. Only these known places are covered. Any other absolute path stays as written: one quoted from the project's code in a finding, or one in text a gate or an MCP server wrote. Such a path can show a user name or folder layout.
 - **Private file.** The page is written with mode `0600` on macOS and Linux, and it is renamed into place, so a link planted at `report.html` is replaced, not followed.
-- **Share with care.** Secret values are redacted from evidence, and runtime excerpts were masked when they were recorded. The page still contains file names, code context, tool names and findings about the project. Review it before you send it to anyone. Send the file itself: a link served from `127.0.0.1` only works on your machine.
+- **Share with care.** The built-in rules leave out or redact the secrets they recognize, and the excerpts in `events.csv` are not copied to the page. Redaction works on known patterns, so it can miss a secret, and text from a plugin gate is shown as the plugin wrote it. The page also contains file names, code context, tool names and findings about the project. Review the whole page before you send it to anyone. Send the file itself: a link served from `127.0.0.1` only works on your machine.
 
 ## What it is not
 
@@ -86,7 +91,7 @@ The HTML page is a view of that same assessment document, so a dashboard can rea
 
 | Message | Meaning |
 |---|---|
-| `Note: no HTML report was written: its default location is inside the scanned project.` | You scanned a folder that contains `~/agent-latch/reports/` (or the runtime run folder). Pass `--format html --output FILE` with a path outside it. |
+| `Note: no HTML report was written: its default location is inside the scanned project, or is a file of this run.` | You scanned a folder that contains `~/agent-latch/reports/` (or the runtime run folder), or the page would have replaced a file this run reads or writes. Pass `--format html --output FILE` with a path outside it. |
 | `Warning: could not write the HTML report to …` | The folder is not writable, or a file is in the way. The scan result and exit code are unaffected. |
 | No `Full report` line | `--no-html` was given, `--format html` wrote the page to stdout, or the run ended with exit `2`. |
 | The page is blank | The browser blocked the inline script. Open the file directly, not through a viewer that rewrites pages, and do not edit the file: changing the style or script breaks its hashes, and the browser then refuses to run them. |
