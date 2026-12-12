@@ -38,6 +38,8 @@ Setting `args` replaces the defaults, so always include `--fail-on`, and `--proj
 
 To bypass the hook for one commit: `git commit --no-verify`. Use it sparingly.
 
+Each hook run also writes the [HTML report](html-report.md) to `~/agent-latch/reports/` (one file per repository, replaced each time, never inside the repository) and prints its link last. Add `--no-html` to `args` to skip it.
+
 ## GitHub Actions
 
 ### Repository security scans
@@ -128,6 +130,7 @@ Report without failing the build, then act on the result:
 - Linux and macOS runners are supported; Windows runners are not.
 - Uploading to code scanning is free for public repositories. Private repositories need GitHub Advanced Security; otherwise set `upload-sarif: "false"`.
 - Pull requests from forks get a read-only token and may not be able to upload results; use `upload-sarif: "false"` for those runs if the upload fails.
+- The scan also writes the [HTML report](html-report.md) to the runner's home folder and prints its link in the log. The Action does not upload it. To keep it, run `agent-latch scan --format html --output FILE` in a later step and upload `FILE` as an artifact.
 
 ## Other CI systems
 
@@ -138,12 +141,15 @@ agent-latch:
   image: python:3.12
   script:
     - pip install "agentlatch-security==0.6.0"
-    - agent-latch scan --fail-on high --plain --project-ignores
-    - agent-latch scan --format sarif --output agent-latch.sarif
+    - agent-latch scan --fail-on high --plain --project-ignores --no-html
+    - agent-latch scan --format sarif --output agent-latch.sarif --no-html
+    - agent-latch scan --format html --output agent-latch.html --plain
   artifacts:
     when: always
-    paths: [agent-latch.sarif]
+    paths: [agent-latch.sarif, agent-latch.html]
 ```
+
+The HTML step comes last because `--output` writes inside the checkout, and a later scan would read that file. The [HTML report](html-report.md) is a single file with no external resources, so it opens straight from the artifact. It contains findings about the project, so keep the artifact private.
 
 A CI system that runs containers can use the scanner image `ghcr.io/agentlatch/agent-latch` instead of installing from PyPI. See [Container images](docker.md#use-the-scanner-image-in-ci).
 

@@ -15,7 +15,7 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +25,9 @@ from rich.table import Table
 from rich.text import Text
 
 from agent_latch import __version__
-from agent_latch.catalog import GATES, GATES_BY_ID, Gate, gate_for
+from agent_latch.catalog import DIAGNOSTICS, GATES, GATES_BY_ID, Gate, gate_for
 from agent_latch.owasp import category_entries, category_label
+from agent_latch.report import write_report_file
 from agent_latch.rules import iter_project_files
 from agent_latch.runtime.gate_coverage import (
     coverage_path_for,
@@ -43,12 +44,14 @@ from agent_latch.runtime.ledger import (
 )
 from agent_latch.runtime.ledger.report import (
     DEFAULT_ROWS,
+    LedgerRow,
     audit_properties,
     format_ledger_table,
     ledger_rows,
     render_ledger_table,
     sarif_results,
     sarif_rule,
+    select_rows,
 )
 from agent_latch.runtime.redact import safe_text
 from agent_latch.runtime.store_check import StoreCheck, check_store, unsealed_finding
@@ -73,6 +76,11 @@ _SARIF_LEVEL = {
 _PATH_LINE = re.compile(r"^(?P<path>[^\s#]+?):(?P<line>\d+)(?::(?P<column>\d+))?$")
 _MAX_SOURCE_BYTES = 1_000_000
 _NOTE = "The report lists findings only. Nothing was blocked."
+# Coverage diagnostics follow one ID pattern for every gate (ALRnn-090, and the released
+# ALR05-R90 / ALR10-R90); a plugin gate that follows it is recognised too.
+_COVERAGE_ID = re.compile(r"-(?:09\d|R9\d)$")
+KINDS = ("finding", "coverage", "gate_error")
+RUNTIME_REPORT_SCHEMA = "agentlatch.runtime-report/1"
 
 
 @dataclass(frozen=True)
@@ -96,6 +104,14 @@ class RuntimeAlert:
     # The whole location, made safe to show but not shortened: SARIF reads its path and line from
     # it. ``location`` is the bounded text for the terminal.
     location_full: str = ""
+    # The gate's own outcome (``FAIL``, ``INCONCLUSIVE``, ...), and what the row is: a
+    # ``finding``, a ``coverage`` note (the gate could not check something; never a pass), or a
+    # ``gate_error`` (the gate raised). Only ``finding`` counts as a finding in the gate rollup.
+    outcome: str = ""
+    kind: str = "finding"
+    # The rest of the gate's own fields (stage, family, record, decision reason, counters), each
+    # made safe to show. The JSON and HTML reports carry them; the terminal does not.
+    details: tuple[tuple[str, str], ...] = ()
 
 
 def _rank(severity: str) -> int:
@@ -215,11 +231,53 @@ def _bounded_location(location: str, limit: int = 500) -> str:
     return _plain(match["head"], limit - len(match["tail"])) + match["tail"]
 
 
+def _kind(finding: dict[str, Any], rule_id: str) -> str:
+    """``coverage`` for a gate's note that it could not check something, else ``finding``."""
+    if finding.get("family") == "coverage" or rule_id in DIAGNOSTICS:
+        return "coverage"
+    return "coverage" if _COVERAGE_ID.search(rule_id) else "finding"
+
+
+# Fields a gate writes beside the ones the report already names. Values are escaped and bounded
+# like every other field; evidence never carries a secret value (gates read masked payloads).
+_DETAIL_KEYS = (
+    "family", "stage", "record_id", "decision_reason", "note", "suppression_reason",
+    "evidence_count", "highest_severity", "tool_role", "snapshot_sha256", "tool_count",
+    "tools_scanned", "tools_with_findings", "tools_skipped", "tools_not_inspected",
+    "tools_already_scanned", "strings_inspected", "installs_observed", "coverage_notes",
+    "wording_hints",
+)
+_MAX_DETAIL_ITEMS = 50
+
+
+def _detail_text(value: Any) -> str:
+    if isinstance(value, (list, tuple)):
+        items = [
+            json.dumps(item, sort_keys=True, ensure_ascii=False)
+            if isinstance(item, (dict, list)) else str(item)
+            for item in value[:_MAX_DETAIL_ITEMS]
+        ]
+        more = len(value) - len(items)
+        return _plain("; ".join(items) + (f"; and {more} more" if more > 0 else ""))
+    if isinstance(value, dict):
+        return _plain(json.dumps(value, sort_keys=True, ensure_ascii=False))
+    return _plain(value)
+
+
+def _details(finding: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (key, _detail_text(finding[key]))
+        for key in _DETAIL_KEYS
+        if finding.get(key) not in (None, "", [], {})
+    )
+
+
 def _alert(finding: dict[str, Any], order: str, sites: dict[str, str], fallback: str) -> RuntimeAlert:
     title = str(finding.get("family") or finding.get("title") or "").replace("_", " ")
+    rule_id = _plain(finding.get("rule_id") or fallback, 200)
     return RuntimeAlert(
         severity=_severity(finding.get("severity")),
-        rule_id=_plain(finding.get("rule_id") or fallback, 200),
+        rule_id=rule_id,
         location=_bounded_location(_location(finding, order, sites)),
         location_full=_plain(_location(finding, order, sites), _MAX_LOCATION_CHARS),
         owasp=tuple(_plain(item, 40) for item in finding.get("owasp") or []),
@@ -231,6 +289,9 @@ def _alert(finding: dict[str, Any], order: str, sites: dict[str, str], fallback:
         entity_id=_entity(finding),
         definition=str(finding.get("definition_sha256") or ""),
         gate=fallback,
+        outcome=_plain(finding.get("outcome") or "", 40),
+        kind=_kind(finding, rule_id),
+        details=_details(finding),
     )
 
 
@@ -301,6 +362,7 @@ def load_alerts(csv_path: Path, project: Path | None) -> list[RuntimeAlert]:
                     evidence="",
                     order=order,
                     gate=str(result.get("gate_id") or row.get("gate_id") or ""),
+                    kind="gate_error",
                 ))
                 continue
             for finding in result.get("findings") or []:
@@ -309,6 +371,91 @@ def load_alerts(csv_path: Path, project: Path | None) -> list[RuntimeAlert]:
                 fallback = str(result.get("gate_id") or "gate")
                 alerts.append(_alert(finding, order, sites, fallback))
     return sort_alerts(alerts)
+
+
+OTHER_REASONS = ("pass", "summary", "suppressed", "not_a_finding")
+_MAX_OTHER_ROWS = 5000
+
+
+def _other_reason(finding: dict[str, Any]) -> str:
+    if finding.get("suppressed") is True:
+        return "suppressed"
+    if finding.get("family") == "scan_summary" or str(finding.get("rule_id") or "").endswith("-099"):
+        return "summary"
+    if finding.get("outcome") == "PASS":
+        return "pass"
+    return "not_a_finding"
+
+
+def load_other_results(
+    csv_path: Path, project: Path | None
+) -> tuple[list[tuple[str, RuntimeAlert]], int]:
+    """Every gate result the findings list leaves out: passes, per-scan summaries, findings the
+    operator's policy suppressed, and other non-findings, each with why it is not a finding.
+    Returns at most ``_MAX_OTHER_ROWS`` of them and the total."""
+    sites = _tool_sites(project) if project is not None else {}
+    rows: list[tuple[str, RuntimeAlert]] = []
+    total = 0
+    with csv_path.open(encoding="utf-8", newline="") as stream:
+        for row in csv.DictReader(stream):
+            try:
+                result = json.loads(row.get("result_json") or "")
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(result, dict) or result.get("status") == "error":
+                continue
+            order = str(row.get("order") or "")
+            for finding in result.get("findings") or []:
+                if not isinstance(finding, dict) or _shown(finding):
+                    continue
+                total += 1
+                if len(rows) < _MAX_OTHER_ROWS:
+                    fallback = str(result.get("gate_id") or "gate")
+                    rows.append((_other_reason(finding), _alert(finding, order, sites, fallback)))
+    return rows, total
+
+
+EVENT_COLUMNS = (
+    "order", "timestamp", "server", "method", "stage", "name", "outcome", "duration_ms",
+    "output_bytes", "has_payload", "excerpt", "request_id", "session_id",
+)
+_MAX_EVENT_ROWS = 5000
+
+
+def _run_ids(csv_path: Path) -> set[str]:
+    try:
+        with csv_path.open(encoding="utf-8", newline="") as stream:
+            return {row["run_id"] for row in csv.DictReader(stream) if row.get("run_id")}
+    except (OSError, UnicodeError, csv.Error, KeyError):
+        return set()
+
+
+def load_events(
+    events_path: Path, run_ids: set[str] | None = None
+) -> tuple[list[dict[str, str]], int, str] | None:
+    """The recorded MCP traffic from ``events.csv`` (excerpts are already masked by the proxy):
+    at most ``_MAX_EVENT_ROWS`` rows, the total, and the run ID. None when the file is absent.
+    With ``run_ids`` (the runs in the results file), rows from other runs are left out, and a
+    file that holds none of them is not this run's traffic: None."""
+    if not events_path.is_file():
+        return None
+    rows: list[dict[str, str]] = []
+    total = 0
+    run_id = ""
+    try:
+        with events_path.open(encoding="utf-8", newline="") as stream:
+            for row in csv.DictReader(stream):
+                if run_ids and row.get("run_id") not in run_ids:
+                    continue
+                total += 1
+                run_id = run_id or _plain(row.get("run_id") or "", 200)
+                if len(rows) < _MAX_EVENT_ROWS:
+                    rows.append({key: _plain(row.get(key) or "", 500) for key in EVENT_COLUMNS})
+    except (OSError, UnicodeError, csv.Error):
+        return None
+    if run_ids and not total:
+        return None
+    return rows, total, run_id
 
 
 def filter_severity(alerts: list[RuntimeAlert], min_severity: str) -> list[RuntimeAlert]:
@@ -591,17 +738,267 @@ def write_runtime_sarif(csv_path: Path, sarif_path: Path) -> int:
     return len(alerts)
 
 
-def _write_sarif(sarif: str, output: Path | None) -> bool:
-    if output is None:
-        print(sarif)
-        return True
+@dataclass(frozen=True)
+class RuntimeReport:
+    """Everything one runtime report shows, gathered once and rendered by any format.
+
+    ``alerts`` are already filtered by ``--min-severity``; ``hidden`` counts the ones left out.
+    """
+
+    csv_path: Path
+    alerts: list[RuntimeAlert]
+    hidden: int
+    min_severity: str
+    coverage: dict[str, Any] | None
+    coverage_problem: str
+    verification: Verification | None
+    ledger: Path | None
+    rows: list[LedgerRow]
+    store: StoreCheck | None
+    database: Path | None
+    # What the findings list leaves out, with the reason, and the recorded traffic. Shown in the
+    # JSON and HTML reports only.
+    other_results: list[tuple[str, RuntimeAlert]] = field(default_factory=list)
+    other_total: int = 0
+    events: tuple[list[dict[str, str]], int, str] | None = None
+
+    @property
+    def coverage_lines(self) -> list[str]:
+        return format_coverage_lines(self.coverage, self.coverage_problem)
+
+    @property
+    def store_verdict(self) -> Verification | None:
+        return self.store.verification if self.store is not None else None
+
+    @property
+    def ledger_missing(self) -> bool:
+        return self.verification is not None and self.verification.status == STATUS_MISSING
+
+
+def collect_runtime_report(
+    csv_path: Path,
+    project: Path,
+    *,
+    min_severity: str,
+    ledger: Path | None = None,
+    anchor: Path | None = None,
+    database: Path | None = None,
+    database_anchor: Path | None = None,
+) -> RuntimeReport | int:
+    """Read the results, verify the ledger and store, and return the report, or exit code 2
+    after printing why there is nothing to report on."""
+    if not csv_path.is_file():
+        print(f"Error: runtime results file does not exist: {csv_path}", file=sys.stderr)
+        return 2
+    if not project.exists():
+        print(f"Error: project path does not exist: {project}", file=sys.stderr)
+        return 2
+    verification = verify_ledger(ledger, anchor_path=anchor) if ledger is not None else None
+    store = check_store(database, database_anchor) if database is not None else None
+    if store is not None and database is not None:
+        problem = _store_error(store, database)
+        if problem is not None:
+            print(problem, file=sys.stderr)
+            return 2
     try:
-        output.write_text(sarif + "\n", encoding="utf-8")
-    except OSError as error:
-        print(f"Error: could not write the sarif report to {output}: {error}", file=sys.stderr)
-        return False
-    print(f"Wrote sarif report to {output}", file=sys.stderr)
-    return True
+        alerts = load_alerts(csv_path, project)
+        other_results, other_total = load_other_results(csv_path, project)
+    except (OSError, ValueError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 2
+    # Which gates ran: shown with every report, even with no findings. Never changes the exit code.
+    coverage, coverage_problem = read_coverage(coverage_path_for(csv_path))
+    if store is not None and store.unsealed is not None and database is not None:
+        finding = unsealed_finding(
+            database.as_posix(),
+            f"{database.name} is an older store whose rows are not sealed",
+            "Run `agent-latch-runtime import-logs --database` once to upgrade and seal it; rows"
+            " changed before that cannot be detected.",
+        )
+        alerts = sort_alerts([*alerts, _alert(finding, "store", {}, "ALR15")])
+    shown = filter_severity(alerts, min_severity)
+    rows = (
+        ledger_rows(ledger, verification)
+        if ledger is not None and verification is not None
+        and verification.status != STATUS_MISSING
+        else []
+    )
+    return RuntimeReport(
+        csv_path=csv_path,
+        alerts=shown,
+        hidden=len(alerts) - len(shown),
+        min_severity=min_severity,
+        coverage=coverage,
+        coverage_problem=coverage_problem,
+        verification=verification,
+        ledger=ledger,
+        rows=rows,
+        store=store,
+        database=database,
+        other_results=other_results,
+        other_total=other_total,
+        events=load_events(csv_path.parent / "events.csv", _run_ids(csv_path)),
+    )
+
+
+def _source(location: str) -> dict[str, Any] | None:
+    match = _PATH_LINE.match(location)
+    if match is None:
+        return None
+    return {
+        "path": match["path"],
+        "line": int(match["line"]),
+        "column": int(match["column"]) if match["column"] else None,
+    }
+
+
+def _audit_dict(verification: Verification | None) -> dict[str, Any] | None:
+    if verification is None:
+        return None
+    return {
+        "status": verification.status,
+        "failed": verification.failed,
+        "headline": verification.headline(),
+        "ledger": verification.ledger,
+        "records": verification.blocks,
+        "head_seq": verification.head_seq,
+        "head_digest": verification.head_digest,
+        "anchored": verification.anchored,
+        "anchor_seq": verification.anchor_seq,
+        "anchor_digest": verification.anchor_digest,
+        "anchor_time": verification.anchor_time,
+        "trace_checked": verification.trace_checked,
+        "issues": [
+            {"kind": issue.kind, "seq": issue.seq, "detail": issue.detail}
+            for issue in verification.issues
+        ],
+    }
+
+
+def alert_dict(alert: RuntimeAlert) -> dict[str, Any]:
+    """One runtime finding in the JSON report: only the shared, already-masked fields."""
+    found = _alert_gate(alert)
+    location = alert.location_full or alert.location
+    return {
+        "rule_id": alert.rule_id,
+        "gate": {"id": found.id, "name": found.name} if found else None,
+        "recorded_gate": alert.gate or None,
+        "title": alert.title,
+        "severity": alert.severity,
+        "outcome": alert.outcome,
+        "kind": alert.kind,
+        "message": alert.message,
+        "location": location,
+        "source": _source(location),
+        "entity": alert.entity,
+        "event_order": alert.order,
+        "owasp": list(alert.owasp),
+        "owasp_categories": category_entries(alert.owasp),
+        "evidence": alert.evidence,
+        "details": dict(alert.details),
+        "fingerprint": _fingerprint(alert),
+    }
+
+
+def runtime_json(report: RuntimeReport, *, ledger_rows_limit: int = DEFAULT_ROWS) -> str:
+    """The runtime report as JSON (``agentlatch.runtime-report/1``, see ``schema.py``)."""
+    return json.dumps(
+        runtime_dict(report, ledger_rows_limit=ledger_rows_limit), indent=2, ensure_ascii=False
+    )
+
+
+def _ledger_records(report: RuntimeReport, limit: int) -> dict[str, Any] | None:
+    """The per-record audit table the terminal prints: every problem record, then the newest
+    intact ones up to ``limit`` (0 means all)."""
+    if report.verification is None or report.ledger_missing:
+        return None
+    shown, hidden = select_rows(report.rows, limit)
+    return {
+        "limit": limit,
+        "not_shown": hidden,
+        "rows": [
+            {
+                "seq": row.seq,
+                "time": row.timestamp,
+                "method": row.method,
+                "stage": row.stage,
+                "digest": row.digest,
+                "state": row.state,
+            }
+            for row in shown
+        ],
+    }
+
+
+def _events_dict(events: tuple[list[dict[str, str]], int, str] | None) -> dict[str, Any] | None:
+    if events is None:
+        return None
+    rows, total, run_id = events
+    return {"file": "events.csv", "run_id": run_id, "total": total, "rows": rows}
+
+
+def runtime_dict(report: RuntimeReport, *, ledger_rows_limit: int = DEFAULT_ROWS) -> dict[str, Any]:
+    """The runtime report (``agentlatch.runtime-report/1``) as a dict. ``ledger_rows_limit`` is
+    ``--ledger-rows``: how many intact ledger records the audit table lists."""
+    store = report.store
+    return {
+        "report_schema": RUNTIME_REPORT_SCHEMA,
+        "scanner": {"name": "AgentLatch", "version": __version__},
+        "results_file": report.csv_path.as_posix(),
+        "monitor_only": True,
+        "finding_count": len(report.alerts),
+        "min_severity": report.min_severity if report.min_severity != "info" else None,
+        "hidden_below_min_severity": report.hidden,
+        "findings": [alert_dict(alert) for alert in sort_alerts(report.alerts)],
+        "gate_coverage": report.coverage,
+        "gate_coverage_problem": report.coverage_problem or None,
+        "gate_coverage_summary": report.coverage_lines,
+        "audit_trail": _audit_dict(report.verification),
+        "ledger_records": _ledger_records(report, ledger_rows_limit),
+        "other_results": {
+            "total": report.other_total,
+            "rows": [
+                {**alert_dict(alert), "reason": reason} for reason, alert in report.other_results
+            ],
+        },
+        "events": _events_dict(report.events),
+        "event_store": (
+            None if store is None else {
+                "path": report.database.as_posix() if report.database is not None else "",
+                "sealed": store.unsealed is None,
+                "unsealed_reason": store.unsealed,
+                "verification": _audit_dict(store.verification),
+            }
+        ),
+        "note": _NOTE,
+        "disclaimer": (
+            "Runtime gates report findings only and never block. A run without findings is not "
+            "proof that the agent is secure."
+        ),
+    }
+
+
+def runtime_exit_code(report: RuntimeReport, fail_on: str) -> int:
+    """The exit code the runtime report alone would return; prints the reason on stderr."""
+    return _exit_code(
+        report.verification, report.ledger, report.alerts, fail_on, store=report.store
+    )
+
+
+def _write_machine_report(text: str, output: Path | None, output_format: str) -> bool:
+    if output is None:
+        print(text)
+        return True
+    return write_report_file(text, output, output_format)
+
+
+def print_runtime_summary(report: RuntimeReport) -> None:
+    """The verdicts and gate coverage on stderr, for when the report itself is on stdout."""
+    if report.verification is not None:
+        print(format_audit_status(report.verification), file=sys.stderr)
+    if report.store_verdict is not None:
+        print(format_audit_status(report.store_verdict, "Event store"), file=sys.stderr)
+    print("\n".join(report.coverage_lines), file=sys.stderr)
 
 
 def report_runtime_results(
@@ -624,65 +1021,54 @@ def report_runtime_results(
     A trace ledger or event store that fails verification, or a store that does not seal its
     rows, always returns 1: log integrity is not a severity threshold, so ``--fail-on none`` does
     not opt out of it. Without ``ledger`` and ``database`` the exit code is unchanged.
-    ``output_format`` is ``text`` (table, or plain lines) or ``sarif``.
+    ``output_format`` is ``text`` (table, or plain lines), ``sarif`` or ``json``.
     """
-    if not csv_path.is_file():
-        print(f"Error: runtime results file does not exist: {csv_path}", file=sys.stderr)
-        return 2
-    if not project.exists():
-        print(f"Error: project path does not exist: {project}", file=sys.stderr)
-        return 2
-    verification = verify_ledger(ledger, anchor_path=anchor) if ledger is not None else None
-    store = check_store(database, database_anchor) if database is not None else None
-    if store is not None and database is not None:
-        problem = _store_error(store, database)
-        if problem is not None:
-            print(problem, file=sys.stderr)
-            return 2
-    try:
-        alerts = load_alerts(csv_path, project)
-    except (OSError, ValueError) as error:
-        print(f"Error: {error}", file=sys.stderr)
-        return 2
-    # Which gates ran: shown with every report, even with no findings. Never changes the exit code.
-    coverage, coverage_problem = read_coverage(coverage_path_for(csv_path))
-    coverage_lines = format_coverage_lines(coverage, coverage_problem)
-    if store is not None and store.unsealed is not None and database is not None:
-        finding = unsealed_finding(
-            database.as_posix(),
-            f"{database.name} is an older store whose rows are not sealed",
-            "Run `agent-latch-runtime import-logs --database` once to upgrade and seal it; rows"
-            " changed before that cannot be detected.",
-        )
-        alerts = sort_alerts([*alerts, _alert(finding, "store", {}, "ALR15")])
-    alerts = filter_severity(alerts, min_severity)
-    store_verdict = store.verification if store is not None else None
-    rows = (
-        ledger_rows(ledger, verification)
-        if ledger is not None and verification is not None
-        and verification.status != STATUS_MISSING
-        else []
+    collected = collect_runtime_report(
+        csv_path, project, min_severity=min_severity, ledger=ledger, anchor=anchor,
+        database=database, database_anchor=database_anchor,
     )
-    if output_format == "sarif":
-        if verification is not None and verification.status == STATUS_MISSING:
+    if isinstance(collected, int):
+        return collected
+    return render_runtime_report(
+        collected, plain=plain, fail_on=fail_on, output_format=output_format, output=output,
+        ledger_rows_limit=ledger_rows_limit,
+    )
+
+
+def render_runtime_report(
+    report: RuntimeReport,
+    *,
+    plain: bool,
+    fail_on: str,
+    output_format: str = "text",
+    output: Path | None = None,
+    ledger_rows_limit: int = DEFAULT_ROWS,
+) -> int:
+    """Show a collected report in one format and return its exit code."""
+    verification, ledger, alerts = report.verification, report.ledger, report.alerts
+    store, store_verdict, rows = report.store, report.store_verdict, report.rows
+    coverage_lines = report.coverage_lines
+    if output_format in {"sarif", "json"}:
+        if report.ledger_missing:
             return _exit_code(verification, ledger, alerts, fail_on, store=store)
-        ledger_uri = ledger.as_posix() if ledger is not None else ""
-        sarif = runtime_sarif(
-            alerts, verification, ledger_uri, len(rows),
-            store=store_verdict, store_uri=database.as_posix() if database is not None else "",
-            coverage=coverage,
-        )
-        if not _write_sarif(sarif, output):
+        if output_format == "sarif":
+            ledger_uri = ledger.as_posix() if ledger is not None else ""
+            text = runtime_sarif(
+                alerts, verification, ledger_uri, len(rows),
+                store=store_verdict,
+                store_uri=report.database.as_posix() if report.database is not None else "",
+                coverage=report.coverage,
+            )
+        else:
+            text = runtime_json(report, ledger_rows_limit=ledger_rows_limit)
+        if not _write_machine_report(text, output, output_format):
             return 2
         if output is None:
-            # SARIF is on stdout, so the human summary goes to stderr and the pipe stays clean.
-            if verification is not None:
-                print(format_audit_status(verification), file=sys.stderr)
-            if store_verdict is not None:
-                print(format_audit_status(store_verdict, "Event store"), file=sys.stderr)
-            print("\n".join(coverage_lines), file=sys.stderr)
+            # The report is on stdout, so the human summary goes to stderr and the pipe stays
+            # clean.
+            print_runtime_summary(report)
             return _exit_code(verification, ledger, alerts, fail_on, store=store)
-        # SARIF went to a file, so stdout is free for the readable report.
+        # The report went to a file, so stdout is free for the readable report.
     if plain or not sys.stdout.isatty():
         if verification is not None:
             print(format_audit_status(verification))

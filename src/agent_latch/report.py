@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from agent_latch import __version__
@@ -32,6 +34,25 @@ _SARIF_LEVEL = {
     "info": "note",
     "unknown": "warning",
 }
+
+
+SEVERITY_ORDER = _SEVERITY_ORDER
+
+
+def write_report_file(text: str, output: Path, report_format: str, count: int | None = None) -> bool:
+    """Write a report to ``output`` and say so on stderr; False (after saying why) on failure."""
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text + "\n", encoding="utf-8")
+    except OSError as error:
+        print(
+            f"Error: could not write the {report_format} report to {output}: {error}",
+            file=sys.stderr,
+        )
+        return False
+    counted = f" with {count} finding(s)" if count is not None else ""
+    print(f"Wrote {report_format} report{counted} to {output}", file=sys.stderr)
+    return True
 
 
 def severity_sort_key(finding: Finding) -> tuple[int, str, int]:
@@ -74,7 +95,26 @@ def json_report(
     hidden: int = 0,
     scan_coverage: ScanCoverage | None = None,
 ) -> str:
-    payload = {
+    payload = report_dict(
+        findings, scanned_path, dependency_manifests, manifest, suppressed, min_severity, hidden,
+        scan_coverage,
+    )
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def report_dict(
+    findings: list[Finding],
+    scanned_path: str,
+    dependency_manifests: int | None = None,
+    manifest: str | None = None,
+    suppressed: int = 0,
+    min_severity: str | None = None,
+    hidden: int = 0,
+    scan_coverage: ScanCoverage | None = None,
+) -> dict[str, Any]:
+    """The static report (``agentlatch.report/1``) as a dict: ``json_report`` and the combined
+    assessment both use it."""
+    return {
         "report_schema": REPORT_SCHEMA,
         "scanner": {"name": "AgentLatch", "version": __version__},
         "scan_target": scanned_path,
@@ -102,7 +142,6 @@ def json_report(
         },
         "disclaimer": "Selected static checks only; this is not a certification or proof that the project is secure.",
     }
-    return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
 def sarif_report(

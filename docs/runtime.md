@@ -376,6 +376,8 @@ agent-latch --runtime-result
 
 That prints the same kind of table as `agent-latch scan`: severity, rule, location, OWASP category, and the finding. It reads every gate in the file, not only ALR04, and it lists findings only. A finding that sets `path` and `line` uses that location. Otherwise, when `entity.tool` matches a function in the project path (the positional argument, default `.`), the location is that function's docstring line, for example `mcp-server/tools/alr04_fixture_tools.py:14`. A tool that comes from a mounted server and has no function in the project is shown as `server/tool #event`. `--plain` prints text instead of the table. `--fail-on` applies to these rows the same way it applies to a scan. The default CSV is `runtime-logs/gate-results.csv`; pass another file as `--runtime-result FILE`.
 
+The report also writes `report.html` beside the CSV and prints its link last. The page adds what the table leaves out: gate results that are not findings, each finding's full detail, and the recorded traffic from `events.csv`. `--format json` writes the runtime report as `agentlatch.runtime-report/1`. `agent-latch scan PROJECT --runtime-result FILE` scans the project as well and reports both. See [HTML report](html-report.md).
+
 Restarting the importer skips events and results already in its output files, so rows and lines are not repeated. Malformed lines are logged and skipped. The importer does not block or modify MCP traffic. Its output files can hold payload data, so keep them local and access-controlled (they are created with mode `0600`; `runtime-logs/` is in `.gitignore`).
 
 ### Send events to a connector (optional)

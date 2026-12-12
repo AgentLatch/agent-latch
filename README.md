@@ -154,6 +154,8 @@ agent-latch scan . --format sarif --output results.sarif   # for code scanning a
 echo $?                                        # 0 passed, 1 findings at or above --fail-on, 2 error
 ```
 
+Every run also writes a self-contained HTML report with the full detail and prints its link last (`Full report (contains findings, share with care): file:///…`). A static scan puts it in `~/agent-latch/reports/`, never inside the scanned project; `--no-html` turns it off. See [HTML report](https://github.com/AgentLatch/agent-latch/blob/main/docs/html-report.md).
+
 What the rules look for: how one piece of untrusted text can travel from a web page to a shell command. Each red marker is a shipped rule (`AG003`, `AG004`, `PY002`), and breaking any one link stops the chain.
 
 ![How one bad input becomes an action: untrusted web content reaches an LLM agent, then a tool call with no approval gate, then a shell call. AgentLatch flags AG003, AG004 and PY002.](docs/assets/diagrams/attack-chain.svg)
@@ -504,6 +506,7 @@ Every scan report ends with the same ASI01–ASI10 summary and marks the uncover
 | Guide | Covers |
 |---|---|
 | [Getting started](https://github.com/AgentLatch/agent-latch/blob/main/docs/getting-started.md) | Install on Linux, macOS, WSL, and Windows; scanning; options; [ignoring false positives with `.agent-latch-ignore`](https://github.com/AgentLatch/agent-latch/blob/main/docs/getting-started.md#ignoring-false-positives-and-known-findings); output formats; exit codes; dependency audit; troubleshooting |
+| [HTML report](https://github.com/AgentLatch/agent-latch/blob/main/docs/html-report.md) | The local HTML page every run writes: what it shows, where it goes, `--no-html` and `--format html`, the static scan and runtime report run together, and sharing it safely |
 | [Agent manifests](https://github.com/AgentLatch/agent-latch/blob/main/docs/agent-manifest.md) | Declaring agents, tools, permissions, and prompts in `agent-manifest.yaml`, and what is checked |
 | [pre-commit and CI](https://github.com/AgentLatch/agent-latch/blob/main/docs/ci.md) | pre-commit hook, GitHub Action inputs and outputs, other CI systems, choosing a threshold |
 | [Container images](https://github.com/AgentLatch/agent-latch/blob/main/docs/docker.md) | The scanner and runtime images on GHCR: running them, connecting an app to the runtime image, limits (no Node.js, loopback-only HTTP), verifying an image. Then [setup](https://github.com/AgentLatch/agent-latch/blob/main/docs/docker-setup.md), step by step from installing Docker |
@@ -532,6 +535,7 @@ These layers will remain clearly distinguished: detecting a risky pattern is not
 - Scans run locally. They do not call an LLM or upload your source code.
 - The one exception is the opt-in dependency audit (`--dependencies`), which sends package names and versions to an advisory service. See [Dependency audit](https://github.com/AgentLatch/agent-latch/blob/main/docs/getting-started.md#dependency-audit).
 - Detected secret values are redacted from evidence, but reports still include paths, line numbers, and code context. Review them before sharing.
+- Each run writes an HTML report to your machine (`~/agent-latch/reports/`, or beside the runtime results), never inside the scanned project, with mode `0600` and without absolute paths. It loads nothing from the network. `--no-html` turns it off.
 - Every folder and every text file under the target is scanned, and no manifest is required. Only `.git`, installed environments (a folder with `pyvenv.cfg`, or an installed `node_modules`), symlinks, binary files, and files over 1 MB are skipped.
 - The runtime proxy and importer write only to local files and send nothing anywhere. Their logs can hold tool arguments and output: secrets are masked by pattern, which can miss unusual formats, so keep `runtime-logs/` local and private (files are created with mode `0600`). `--database` adds another local file, SQLite, with the same rule: it can hold payloads, it is created with mode `0600` on macOS and Linux, and it is written only when you pass the flag.
 

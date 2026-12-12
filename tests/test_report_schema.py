@@ -176,6 +176,17 @@ def validate(value: Any, node: dict[str, Any], root: dict[str, Any], where: str 
         for part in node["$ref"].removeprefix("#/").split("/"):
             target = target[part]
         return validate(value, target, root, where)
+    if "anyOf" in node:
+        problems = []
+        for option in node["anyOf"]:
+            try:
+                validate(value, option, root, where)
+            except SchemaError as error:
+                problems.append(str(error))
+            else:
+                break
+        else:
+            raise SchemaError(f"{where}: matches no anyOf option: {problems}")
     if "const" in node and value != node["const"]:
         raise SchemaError(f"{where}: expected {node['const']!r}, got {value!r}")
     if "enum" in node and value not in node["enum"]:
