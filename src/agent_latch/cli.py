@@ -674,8 +674,21 @@ def _finish_html(
         )
         return 2 if explicit else code
     sys.stdout.flush()
-    print(f"Full report (contains findings, share with care): {written.as_uri()}", file=sys.stderr)
+    _print_report_link(written.as_uri(), plain=args.plain)
     return code
+
+
+def _print_report_link(uri: str, *, plain: bool) -> None:
+    """The last line on stderr. The link is blue on a terminal; with ``--plain``, NO_COLOR or
+    redirected output the line is plain text."""
+    label = "Full report (contains findings, share with care): "
+    if plain or not sys.stderr.isatty():
+        print(f"{label}{uri}", file=sys.stderr)
+        return
+    # soft_wrap keeps the link on one logical line, so the terminal can still open it.
+    Console(stderr=True, highlight=False).print(
+        Text.assemble(label, (uri, "bold underline bright_blue")), soft_wrap=True
+    )
 
 
 def _runtime_paths(args: argparse.Namespace) -> dict:

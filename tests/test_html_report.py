@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from agent_latch.assessment import build_assessment
-from agent_latch.cli import main
+from agent_latch.cli import _print_report_link, main
 from agent_latch.html_report import (
     CSP_TOKEN,
     DATA_TOKEN,
@@ -288,3 +289,31 @@ def test_events_from_another_run_are_not_shown(tmp_path: Path) -> None:
     main(["--runtime-result", str(csv_path), "--plain"])
     data = json.loads(_data_block((csv_path.parent / "report.html").read_text(encoding="utf-8")))
     assert data["runtime"]["events"] is None
+
+
+class _Terminal(io.StringIO):
+    encoding = "utf-8"
+
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize(
+    ("plain", "no_color", "colored"), [(False, False, True), (True, False, False), (False, True, False)]
+)
+def test_the_link_is_blue_on_a_terminal_only(monkeypatch, plain, no_color, colored):
+    for name in ("NO_COLOR", "FORCE_COLOR", "TTY_COMPATIBLE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("COLUMNS", "40")
+    if no_color:
+        monkeypatch.setenv("NO_COLOR", "1")
+    terminal = _Terminal()
+    monkeypatch.setattr("sys.stderr", terminal)
+    uri = "file:///home/you/agent-latch/reports/a-project-with-a-long-name-3f2a91c0.html"
+
+    _print_report_link(uri, plain=plain)
+
+    text = terminal.getvalue()
+    assert uri in text and text.count("\n") == 1  # never broken over two lines
+    assert ("94m" in text) is colored
