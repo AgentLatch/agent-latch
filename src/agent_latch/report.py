@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from agent_latch import __version__
@@ -32,6 +34,25 @@ _SARIF_LEVEL = {
     "info": "note",
     "unknown": "warning",
 }
+
+
+SEVERITY_ORDER = _SEVERITY_ORDER
+
+
+def write_report_file(text: str, output: Path, report_format: str, count: int | None = None) -> bool:
+    """Write a report to ``output`` and say so on stderr; False (after saying why) on failure."""
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text + "\n", encoding="utf-8")
+    except OSError as error:
+        print(
+            f"Error: could not write the {report_format} report to {output}: {error}",
+            file=sys.stderr,
+        )
+        return False
+    counted = f" with {count} finding(s)" if count is not None else ""
+    print(f"Wrote {report_format} report{counted} to {output}", file=sys.stderr)
+    return True
 
 
 def severity_sort_key(finding: Finding) -> tuple[int, str, int]:

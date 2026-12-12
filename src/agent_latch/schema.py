@@ -17,6 +17,10 @@ without package-data configuration and cannot drift from the generated copy in
 `python -I -m agent_latch.schema assessment > docs/assessment-schema.json` regenerate the files.
 
 The schema checks shape, not truth: a report that passes still needs a human to read its findings.
+
+The runtime and assessment schemas allow properties they do not name, so a reader that validates
+against today's file keeps accepting a report that gains a field. Removing or renaming a field, or
+changing its meaning, bumps the version in ``report_schema``.
 """
 
 from __future__ import annotations
@@ -231,7 +235,6 @@ REPORT_SCHEMA: dict[str, Any] = {
 _GATE_REF = {
     "type": ["object", "null"],
     "required": ["id", "name"],
-    "additionalProperties": False,
     "properties": {
         "id": {"type": "string", "pattern": "^ALR[0-9]{2}$"},
         "name": {"type": "string"},
@@ -265,12 +268,15 @@ RUNTIME_SCHEMA: dict[str, Any] = {
         "findings",
         "gate_coverage",
         "gate_coverage_problem",
+        "gate_coverage_summary",
+        "other_results",
+        "events",
         "audit_trail",
+        "ledger_records",
         "event_store",
         "note",
         "disclaimer",
     ],
-    "additionalProperties": False,
     "properties": {
         "report_schema": {"const": "agentlatch.runtime-report/1"},
         "scanner": {
@@ -297,11 +303,75 @@ RUNTIME_SCHEMA: dict[str, Any] = {
             },
         },
         "gate_coverage_problem": _NULLABLE_STRING,
+        "gate_coverage_summary": {
+            "description": "The gate coverage lines the terminal prints, word for word.",
+            "type": "array",
+            "items": {"type": "string"},
+        },
+        "other_results": {
+            "description": (
+                "Gate results that are not findings (passes, per-scan summaries, findings the"
+                " operator policy suppressed), each with its reason. rows holds at most 5000."
+            ),
+            "type": "object",
+            "required": ["total", "rows"],
+            "properties": {
+                "total": {"type": "integer", "minimum": 0},
+                "rows": {
+                    "description": (
+                        "Each row is a finding object plus reason: pass, summary, suppressed or"
+                        " not_a_finding."
+                    ),
+                    "type": "array",
+                    "items": {"$ref": "#/$defs/finding"},
+                },
+            },
+        },
+        "events": {
+            "description": (
+                "The recorded MCP traffic from events.csv beside the results file (excerpts masked"
+                " by the proxy); rows holds at most 5000. null when the file is absent."
+            ),
+            "type": ["object", "null"],
+            "required": ["file", "run_id", "total", "rows"],
+            "properties": {
+                "file": {"type": "string"},
+                "run_id": {"type": "string"},
+                "total": {"type": "integer", "minimum": 0},
+                "rows": {"type": "array", "items": {"type": "object"}},
+            },
+        },
         "audit_trail": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/verification"}]},
+        "ledger_records": {
+            "description": (
+                "The audit table the terminal prints: every problem record, then the newest intact"
+                " ones up to limit (--ledger-rows; 0 means all). null without --ledger."
+            ),
+            "type": ["object", "null"],
+            "required": ["limit", "not_shown", "rows"],
+            "properties": {
+                "limit": {"type": "integer", "minimum": 0},
+                "not_shown": {"type": "integer", "minimum": 0},
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["seq", "time", "method", "stage", "digest", "state"],
+                        "properties": {
+                            "seq": {"type": "integer"},
+                            "time": {"type": "string"},
+                            "method": {"type": "string"},
+                            "stage": {"type": "string"},
+                            "digest": {"type": "string"},
+                            "state": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        },
         "event_store": {
             "type": ["object", "null"],
             "required": ["path", "sealed", "unsealed_reason", "verification"],
-            "additionalProperties": False,
             "properties": {
                 "path": {"type": "string"},
                 "sealed": {"type": "boolean"},
@@ -321,9 +391,12 @@ RUNTIME_SCHEMA: dict[str, Any] = {
                 "recorded_gate",
                 "title",
                 "severity",
+                "outcome",
+                "kind",
                 "message",
                 "location",
                 "source",
+                "details",
                 "entity",
                 "event_order",
                 "owasp",
@@ -331,19 +404,24 @@ RUNTIME_SCHEMA: dict[str, Any] = {
                 "evidence",
                 "fingerprint",
             ],
-            "additionalProperties": False,
             "properties": {
                 "rule_id": {"type": "string", "minLength": 1},
                 "gate": _GATE_REF,
                 "recorded_gate": _NULLABLE_STRING,
                 "title": {"type": "string"},
                 "severity": {"enum": _SEVERITIES},
+                "outcome": {"type": "string"},
+                "kind": {"enum": ["finding", "coverage", "gate_error"]},
+                "details": {
+                    "description": "The gate's other fields (stage, family, record, counters).",
+                    "type": "object",
+                    "additionalProperties": {"type": "string"},
+                },
                 "message": {"type": "string"},
                 "location": {"type": "string"},
                 "source": {
                     "type": ["object", "null"],
                     "required": ["path", "line", "column"],
-                    "additionalProperties": False,
                     "properties": {
                         "path": {"type": "string"},
                         "line": {"type": "integer", "minimum": 0},
@@ -375,7 +453,6 @@ RUNTIME_SCHEMA: dict[str, Any] = {
                 "trace_checked",
                 "issues",
             ],
-            "additionalProperties": False,
             "properties": {
                 "status": {
                     "enum": ["intact", "unanchored", "tampered", "deleted", "rewritten", "missing"]
@@ -396,7 +473,6 @@ RUNTIME_SCHEMA: dict[str, Any] = {
                     "items": {
                         "type": "object",
                         "required": ["kind", "seq", "detail"],
-                        "additionalProperties": False,
                         "properties": {
                             "kind": {"type": "string"},
                             "seq": {"type": "integer"},
@@ -441,7 +517,6 @@ _RUNTIME_BODY, _RUNTIME_DEFS = _embedded(RUNTIME_SCHEMA, "runtime")
 _GATE_SIDE = {
     "type": "object",
     "required": ["state", "finding_count", "max_severity", "detail"],
-    "additionalProperties": False,
     "properties": {
         "state": {"enum": _STATES},
         "finding_count": {"type": "integer", "minimum": 0},
@@ -453,12 +528,12 @@ _GATE_SIDE = {
 ASSESSMENT_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": ASSESSMENT_SCHEMA_ID,
-    "title": "AgentLatch assessment (code scan and runtime report)",
+    "title": "AgentLatch assessment (static scan and runtime report)",
     "type": "object",
     "required": [
-        "report_schema", "scanner", "generated_at", "static", "runtime", "gates", "disclaimer"
+        "report_schema", "scanner", "generated_at", "static", "runtime", "gates", "ungated",
+        "result", "notes", "disclaimer",
     ],
-    "additionalProperties": False,
     "properties": {
         "report_schema": {"const": "agentlatch.assessment/1"},
         "scanner": {
@@ -475,17 +550,66 @@ ASSESSMENT_SCHEMA: dict[str, Any] = {
             "type": "array",
             "items": {
                 "type": "object",
-                "required": ["id", "name", "outcome", "owasp", "plugin", "static", "runtime"],
-                "additionalProperties": False,
+                "required": [
+                    "id", "name", "outcome", "owasp", "eu_ai_act", "detectors", "plugin", "static",
+                    "runtime",
+                ],
                 "properties": {
                     "id": {"type": "string", "minLength": 1},
                     "name": {"type": "string"},
                     "outcome": {"type": "string"},
                     "owasp": {"type": "array", "items": {"type": "string"}},
+                    "eu_ai_act": {
+                        "description": "EU AI Act articles the gate is relevant to (informational).",
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["id", "name"],
+                            "properties": {"id": {"type": "string"}, "name": {"type": "string"}},
+                        },
+                    },
+                    "detectors": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["id", "mode"],
+                            "properties": {"id": {"type": "string"}, "mode": {"type": "string"}},
+                        },
+                    },
                     "plugin": {"type": "boolean"},
                     "static": {"$ref": "#/$defs/gate_side"},
                     "runtime": {"$ref": "#/$defs/gate_side"},
                 },
+            },
+        },
+        "ungated": {
+            "description": "Findings in either report that belong to no gate in the rollup.",
+            "type": "object",
+            "required": ["static", "runtime"],
+            "properties": {
+                "static": {"type": "integer", "minimum": 0},
+                "runtime": {"type": "integer", "minimum": 0},
+            },
+        },
+        "result": {
+            "description": (
+                "What the command decided: --fail-on, its exit code and the reasons, as the"
+                " terminal words them. null when no exit code was decided."
+            ),
+            "type": ["object", "null"],
+            "required": ["fail_on", "exit_code", "reasons"],
+            "properties": {
+                "fail_on": {"enum": ["none", "low", "medium", "high", "critical"]},
+                "exit_code": {"enum": [0, 1, 2]},
+                "reasons": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+        "notes": {
+            "description": "Plain-language meanings of codes the embedded reports use.",
+            "type": "object",
+            "required": ["skip_reasons"],
+            "properties": {
+                "skip_reasons": {"type": "object", "additionalProperties": {"type": "string"}},
             },
         },
         "disclaimer": {"type": "string"},

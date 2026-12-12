@@ -61,6 +61,10 @@ runtime = ["fastmcp==4.1.4"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# The HTML report template is read at run time with importlib.resources.
+[tool.setuptools.package-data]
+agent_latch = ["templates/*.html"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]

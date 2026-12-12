@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from agent_latch import schema
-from agent_latch.assessment import ASSESSMENT_SCHEMA, build_assessment, gate_rollup
+from agent_latch.assessment import ASSESSMENT_SCHEMA, STATES, build_assessment, gate_rollup
 from agent_latch.catalog import GATES
 from agent_latch.cli import combined_exit_code, main
 from agent_latch.runtime.gate_coverage import COVERAGE_FILE
@@ -51,11 +51,11 @@ def _coverage(folder: Path, gates: list[dict[str, Any]]) -> None:
     (folder / COVERAGE_FILE).write_text(json.dumps(record), encoding="utf-8")
 
 
-def _assessment(tmp_path: Path, *argv: str) -> tuple[int, dict[str, Any], str]:
+def _assessment(tmp_path: Path, *argv: str) -> tuple[int, dict[str, Any]]:
     out = tmp_path / "assessment.json"
     code = main([*argv, "--format", "json", "--output", str(out)])
     data = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
-    return code, data, ""
+    return code, data
 
 
 def _gate(data: dict[str, Any], gate_id: str) -> dict[str, Any]:
@@ -67,7 +67,7 @@ def _gate(data: dict[str, Any], gate_id: str) -> dict[str, Any]:
 
 def test_scan_with_runtime_result_writes_one_assessment(tmp_path: Path) -> None:
     project, csv_path = _project(tmp_path), _results(tmp_path / "run")
-    code, data, _ = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path))
+    code, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path))
     assert code == 0
     validate(data, schema.ASSESSMENT_SCHEMA, schema.ASSESSMENT_SCHEMA)
     assert data["report_schema"] == ASSESSMENT_SCHEMA
@@ -80,7 +80,7 @@ def test_scan_with_runtime_result_writes_one_assessment(tmp_path: Path) -> None:
 
 def test_the_embedded_reports_match_the_separate_reports(tmp_path: Path, capsys) -> None:
     project, csv_path = _project(tmp_path), _results(tmp_path / "run")
-    _, data, _ = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path))
+    _, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path))
     assert main([str(project), "--format", "json"]) == 0
     static = json.loads(capsys.readouterr().out)
     assert main([str(project), "--runtime-result", str(csv_path), "--format", "json"]) == 0
@@ -102,7 +102,7 @@ def test_text_shows_both_reports(tmp_path: Path, capsys) -> None:
     assert main(["scan", str(project), "--runtime-result", str(csv_path), "--plain"]) == 0
     out = capsys.readouterr().out
     static_at, runtime_at = out.index("PY002 (ALR06)"), out.index("Runtime findings · 1")
-    assert static_at < runtime_at  # the code scan first, then the runtime report
+    assert static_at < runtime_at  # the static scan first, then the runtime report
     assert "Scan coverage:" in out and "gate coverage:" in out
 
 
@@ -163,7 +163,7 @@ def test_a_tampered_trail_fails_a_combined_run_even_with_fail_on_none(tmp_path: 
     _, ledger, anchor = _sealed(tmp_path)
     csv_path = _results(tmp_path / "run", [])
     _tamper_second_block(ledger)
-    code, data, _ = _assessment(tmp_path, "scan", str(clean), "--runtime-result", str(csv_path),
+    code, data = _assessment(tmp_path, "scan", str(clean), "--runtime-result", str(csv_path),
                                 "--ledger", str(ledger), "--anchor", str(anchor))
     assert code == 1
     audit = _gate(data, "ALR15")["runtime"]
@@ -182,7 +182,7 @@ def test_min_severity_applies_to_both_sides(tmp_path: Path) -> None:
             {"rule_id": "GATEX-001", "outcome": "FAIL", "severity": "low", "message": "low"},
         ]},
     }])
-    _, data, _ = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path),
+    _, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path),
                              "--min-severity", "high")
     assert {f["severity"] for f in data["static"]["findings"]} == {"high"}
     assert data["static"]["hidden_below_min_severity"] == 1
@@ -208,7 +208,8 @@ def _runtime(findings: list[dict], coverage: list[dict] | None = None, **extra: 
 
 def _finding(rule_id: str, gate: str | None, severity: str = "high", **extra: Any) -> dict:
     return {"rule_id": rule_id, "gate": {"id": gate, "name": gate} if gate else None,
-            "recorded_gate": gate, "severity": severity, "message": "m", **extra}
+            "recorded_gate": gate, "severity": severity, "message": "m", "kind": "finding",
+            **extra}
 
 
 def _states(static: dict | None, runtime: dict | None) -> dict[str, tuple[str, str]]:
@@ -243,7 +244,8 @@ def test_runtime_states_follow_gate_coverage() -> None:
         {"gate_id": "ALR17", "state": "disabled", "detail": "after 2 event(s)"},
         {"gate_id": "ALR03", "state": "not installed", "detail": ""},
     ]
-    findings = [_finding("ALR10-R01", "ALR10"), _finding("ALR05-R90", "ALR05", "medium")]
+    findings = [_finding("ALR10-R01", "ALR10"),
+                _finding("ALR05-R90", "ALR05", "medium", kind="coverage")]
     states = _states(None, _runtime(findings, coverage))
     assert states["ALR10"][1] == "findings"
     assert states["ALR04"][1] == "no_findings"
@@ -325,12 +327,13 @@ def test_one_sided_assessments_validate(tmp_path: Path, capsys) -> None:
         lambda d: d["gates"][0]["runtime"].update(state="clean"),
         lambda d: d["static"].pop("findings"),
         lambda d: d["runtime"]["findings"][0].update(severity="severe"),
-        lambda d: d.update(extra=True),
+        lambda d: d["runtime"]["findings"][0].update(kind="note"),
+        lambda d: d.pop("ungated"),
     ],
 )
 def test_the_assessment_schema_rejects_drift(tmp_path: Path, mutate) -> None:
     project, csv_path = _project(tmp_path), _results(tmp_path / "run")
-    _, data, _ = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path))
+    _, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path))
     mutate(data)
     with pytest.raises(SchemaError):
         validate(data, schema.ASSESSMENT_SCHEMA, schema.ASSESSMENT_SCHEMA)
@@ -343,9 +346,221 @@ def test_the_assessment_validates_with_a_full_json_schema_implementation(tmp_pat
     csv_path = _results(tmp_path / "run")
     _coverage(tmp_path / "run", [{"gate_id": "ALR10", "name": "Secret hygiene", "state": "ran",
                                   "events": 3}])
-    _, data, _ = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path),
+    _, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path),
                              "--ledger", str(ledger), "--anchor", str(anchor))
     jsonschema.Draft202012Validator.check_schema(schema.ASSESSMENT_SCHEMA)
     jsonschema.validate(data, schema.ASSESSMENT_SCHEMA, cls=jsonschema.Draft202012Validator)
     assert _gate(data, "ALR10")["runtime"]["state"] == "findings"
     assert _gate(data, "ALR15")["runtime"]["state"] == "no_findings"
+
+
+def test_the_schema_accepts_fields_it_does_not_name(tmp_path: Path) -> None:
+    """A reader validating against today's schema keeps accepting a report that gains a field."""
+    project, csv_path = _project(tmp_path), _results(tmp_path / "run")
+    _, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path))
+    data["later"] = True
+    data["gates"][0]["later"] = True
+    data["gates"][0]["runtime"]["later"] = True
+    data["runtime"]["findings"][0]["later"] = True
+    validate(data, schema.ASSESSMENT_SCHEMA, schema.ASSESSMENT_SCHEMA)
+
+
+def test_the_schema_and_the_rollup_name_the_same_states() -> None:
+    side = schema.ASSESSMENT_SCHEMA["$defs"]["gate_side"]["properties"]["state"]["enum"]
+    assert tuple(side) == STATES
+
+
+# --------------------------------------------------------------------------- review fixes
+
+
+def test_a_gate_error_is_inconclusive_not_a_finding(tmp_path: Path, capsys) -> None:
+    folder = tmp_path / "run"
+    csv_path = _results(folder, [{
+        "order": "1", "gate_id": "ALR05",
+        "result": {"gate_id": "ALR05", "status": "error", "error": {"type": "KeyError"},
+                   "findings": []},
+    }])
+    _coverage(folder, [{"gate_id": "ALR05", "name": "x", "state": "ran", "events": 1}])
+    assert main([str(tmp_path), "--runtime-result", str(csv_path), "--format", "json"]) == 0
+    runtime = json.loads(capsys.readouterr().out)
+    error = runtime["findings"][0]
+    assert error["kind"] == "gate_error" and error["severity"] == "unknown"
+    side = next(g for g in gate_rollup(None, runtime) if g["id"] == "ALR05")["runtime"]
+    assert side["state"] == "inconclusive" and side["finding_count"] == 1
+    # The exit code still fails closed on the unknown severity.
+    assert main([str(tmp_path), "--runtime-result", str(csv_path), "--format", "json",
+                 "--fail-on", "high"]) == 1
+
+
+def test_a_plugin_coverage_note_is_inconclusive_not_a_finding(tmp_path: Path, capsys) -> None:
+    folder = tmp_path / "run"
+    csv_path = _results(folder, [{
+        "order": "1", "gate_id": "DEMO01",
+        "result": {"gate_id": "DEMO01", "status": "ok", "findings": [
+            {"rule_id": "DEMO01-090", "family": "coverage", "outcome": "INCONCLUSIVE",
+             "severity": "medium", "message": "could not inspect"},
+            {"rule_id": "DEMO01-R90", "outcome": "INCONCLUSIVE", "severity": "medium",
+             "message": "no family, coverage by its ID"},
+        ]},
+    }])
+    _coverage(folder, [{"gate_id": "DEMO01", "name": "Demo", "state": "ran", "events": 1}])
+    assert main([str(tmp_path), "--runtime-result", str(csv_path), "--format", "json"]) == 0
+    runtime = json.loads(capsys.readouterr().out)
+    assert {f["kind"] for f in runtime["findings"]} == {"coverage"}
+    assert {f["outcome"] for f in runtime["findings"]} == {"INCONCLUSIVE"}
+    demo = next(g for g in gate_rollup(None, runtime) if g["id"] == "DEMO01")
+    assert demo["runtime"]["state"] == "inconclusive"
+
+
+def test_a_review_signal_marked_inconclusive_is_still_a_finding(tmp_path: Path, capsys) -> None:
+    """INCONCLUSIVE alone does not make a coverage note: ALR05 uses it for review signals."""
+    folder = tmp_path / "run"
+    csv_path = _results(folder, [{
+        "order": "1", "gate_id": "ALR05",
+        "result": {"gate_id": "ALR05", "status": "ok", "findings": [
+            {"rule_id": "ALR05-R01", "family": "instruction_like_output",
+             "outcome": "INCONCLUSIVE", "is_finding": True, "severity": "medium",
+             "message": "review"},
+        ]},
+    }])
+    assert main([str(tmp_path), "--runtime-result", str(csv_path), "--format", "json"]) == 0
+    runtime = json.loads(capsys.readouterr().out)
+    assert runtime["findings"][0]["kind"] == "finding"
+    side = next(g for g in gate_rollup(None, runtime) if g["id"] == "ALR05")["runtime"]
+    assert side["state"] == "findings"
+
+
+def test_a_failed_trail_counts_the_verdict_without_inventing_a_severity() -> None:
+    runtime = _runtime([], [], audit_trail={"status": "deleted", "failed": True})
+    side = next(g for g in gate_rollup(None, runtime) if g["id"] == "ALR15")["runtime"]
+    assert side == {"state": "findings", "finding_count": 1, "max_severity": None,
+                    "detail": "Audit trail: deleted."}
+
+
+def test_ungated_findings_are_counted_so_totals_add_up() -> None:
+    static = {"findings": [_finding("AGENTLATCH-MAN000", None), _finding("X", "ALR06")]}
+    runtime = _runtime([_finding("Y", None, recorded_gate=None)], [])
+    document = build_assessment(static, runtime, generated_at="2026-12-11T00:00:00Z")
+    assert document["ungated"] == {"static": 1, "runtime": 1}
+    assert document["generated_at"] == "2026-12-11T00:00:00Z"
+    counted = sum(g["static"]["finding_count"] for g in document["gates"])
+    assert counted + document["ungated"]["static"] == len(static["findings"])
+
+
+def test_combined_json_on_stdout_prints_the_verdicts_on_stderr(tmp_path: Path, capsys) -> None:
+    project, csv_path = _project(tmp_path), _results(tmp_path / "run")
+    _, ledger, anchor = _sealed(tmp_path)
+    assert main(["scan", str(project), "--runtime-result", str(csv_path), "--format", "json",
+                 "--ledger", str(ledger), "--anchor", str(anchor)]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["report_schema"] == ASSESSMENT_SCHEMA
+    assert "AUDIT TRAIL INTACT" in captured.err and "gate coverage" in captured.err
+
+
+def test_each_failure_summary_follows_its_own_report(tmp_path: Path, capsys) -> None:
+    project, csv_path = _project(tmp_path), _results(tmp_path / "run")
+    assert main(["scan", str(project), "--runtime-result", str(csv_path), "--plain",
+                 "--fail-on", "high"]) == 1
+    err = capsys.readouterr().err
+    static_at = err.index("1 static-scan finding(s) at or above --fail-on high")
+    runtime_at = err.index("1 runtime finding(s) at or above --fail-on high")
+    assert static_at < runtime_at
+
+
+# --------------------------------------------------------------------------- terminal parity
+
+
+def test_combined_json_records_the_exit_code_and_its_reasons(tmp_path: Path) -> None:
+    project, csv_path = _project(tmp_path), _results(tmp_path / "run")
+    code, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path),
+                             "--fail-on", "high")
+    assert code == 1
+    assert data["result"]["fail_on"] == "high" and data["result"]["exit_code"] == 1
+    assert data["result"]["reasons"] == [
+        "1 static-scan finding(s) at or above --fail-on high.",
+        "1 runtime finding(s) at or above --fail-on high.",
+    ]
+    _, passed = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path))
+    assert passed["result"] == {"fail_on": "none", "exit_code": 0, "reasons": []}
+    assert set(passed["notes"]["skip_reasons"]) >= {"binary", "symlink", "too_large"}
+
+
+def test_a_failed_trail_is_the_runtime_reason_even_with_fail_on_none() -> None:
+    from agent_latch.assessment import run_result
+
+    runtime = _runtime([_finding("ALR10-R01", "ALR10")], [],
+                       audit_trail={"status": "deleted", "failed": True})
+    result = run_result(None, runtime, fail_on="none", exit_code=1)
+    assert result["reasons"] == ["Audit trail deleted: the runtime log cannot be trusted."]
+
+
+def test_unknown_severity_counts_as_blocking_like_the_exit_code() -> None:
+    from agent_latch.assessment import run_result
+
+    static = {"findings": [_finding("A", "ALR06", "unknown"), _finding("B", "ALR06", "info")]}
+    result = run_result(static, None, fail_on="critical", exit_code=1)
+    assert result["reasons"] == ["1 static-scan finding(s) at or above --fail-on critical."]
+
+
+def test_the_runtime_json_carries_the_ledger_table_and_coverage_lines(tmp_path: Path) -> None:
+    project, csv_path = _project(tmp_path), _results(tmp_path / "run")
+    _, ledger, anchor = _sealed(tmp_path)
+    _, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path),
+                          "--ledger", str(ledger), "--anchor", str(anchor), "--ledger-rows", "1")
+    records = data["runtime"]["ledger_records"]
+    assert records["limit"] == 1 and len(records["rows"]) == 1
+    assert records["not_shown"] == data["runtime"]["audit_trail"]["records"] - 1
+    assert set(records["rows"][0]) == {"seq", "time", "method", "stage", "digest", "state"}
+    assert data["runtime"]["gate_coverage_summary"]
+    validate(data, schema.ASSESSMENT_SCHEMA, schema.ASSESSMENT_SCHEMA)
+
+
+def test_the_runtime_json_keeps_every_gate_result_and_the_recorded_traffic(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    csv_path = _results(tmp_path / "run", [
+        {"order": "4", "gate_id": "ALR10", "result": {"gate_id": "ALR10", "status": "ok", "findings": [{
+            "rule_id": "ALR10-R01", "family": "secret_to_tool", "outcome": "FAIL", "is_finding": True,
+            "severity": "high", "owasp": ["ASI03"], "stage": "request", "record_id": "r:4",
+            "evidence_count": 1, "message": "A secret-like value was sent to a tool.",
+            "entity": {"server": "demo", "tool": "search"},
+        }]}},
+        {"order": "1", "gate_id": "ALR03", "result": {"gate_id": "ALR03", "status": "ok", "findings": [
+            {"rule_id": "ALR03-001", "family": "server_identification", "outcome": "PASS",
+             "is_finding": False, "severity": "info", "message": "The server identified itself."},
+            {"rule_id": "ALR03-099", "family": "scan_summary", "outcome": "PASS",
+             "is_finding": False, "severity": "info", "message": "Summary."},
+            {"rule_id": "ALR03-003", "family": "name_impersonation", "outcome": "FAIL",
+             "is_finding": True, "suppressed": True, "suppression_reason": "policy",
+             "severity": "high", "message": "Suppressed by the operator."},
+        ]}},
+    ])
+    (csv_path.parent / "events.csv").write_text(
+        "run_id,order,timestamp,session_id,request_id,server,method,stage,name,outcome,"
+        "duration_ms,output_bytes,has_payload,excerpt\n"
+        "run,1,2026-01-01T00:00:00Z,s,1,demo,tools/call,response,search,ok,5,10,yes,"
+        "key = [REDACTED]\n",
+        encoding="utf-8",
+    )
+    _, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path))
+    runtime = data["runtime"]
+    finding = runtime["findings"][0]
+    assert finding["details"] == {
+        "family": "secret_to_tool", "stage": "request", "record_id": "r:4", "evidence_count": "1",
+    }
+    other = runtime["other_results"]
+    assert other["total"] == 3
+    assert sorted(row["reason"] for row in other["rows"]) == ["pass", "summary", "suppressed"]
+    events = runtime["events"]
+    assert events["total"] == 1 and events["run_id"] == "run"
+    assert events["rows"][0]["excerpt"] == "key = [REDACTED]"
+    gate = _gate(data, "ALR10")
+    assert {"id": "Art. 15", "name": "Accuracy, robustness and cybersecurity"} in gate["eu_ai_act"]
+    assert {"id": "ALR10-S01", "mode": "static"} in gate["detectors"]
+    validate(data, schema.ASSESSMENT_SCHEMA, schema.ASSESSMENT_SCHEMA)
+
+
+def test_events_are_null_without_an_events_file(tmp_path: Path) -> None:
+    project, csv_path = _project(tmp_path), _results(tmp_path / "run")
+    _, data = _assessment(tmp_path, "scan", str(project), "--runtime-result", str(csv_path))
+    assert data["runtime"]["events"] is None
+    assert data["runtime"]["other_results"] == {"total": 0, "rows": []}

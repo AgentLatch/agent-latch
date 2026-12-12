@@ -340,6 +340,7 @@ def test_runtime_json_validates_and_carries_every_finding(tmp_path: Path, capsys
     assert secret["location"] == "demo-server/search_issues #4" and secret["source"] is None
     assert secret["evidence"] == "token:github @ $/arguments/token"
     assert secret["owasp_categories"][0]["id"] == "ASI03"
+    assert secret["outcome"] == "FAIL" and secret["kind"] == "finding"
     assert custom["gate"] is None and custom["recorded_gate"] == "GATEX"
     assert custom["source"] == {"path": "pkg/given.py", "line": 4, "column": 2}
     assert "gate coverage" in err  # the human summary stays off stdout
@@ -477,7 +478,7 @@ def test_the_runtime_schema_file_is_current_and_names_the_report() -> None:
         lambda d: d.update(report_schema="agentlatch.runtime-report/2"),
         lambda d: d["findings"][0].update(severity="severe"),
         lambda d: d["findings"][0].update(fingerprint="short"),
-        lambda d: d["findings"][0].update(extra="field"),
+        lambda d: d["findings"][0].pop("kind"),
         lambda d: d.update(monitor_only=False),
     ],
 )

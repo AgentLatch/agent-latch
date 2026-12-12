@@ -1,4 +1,4 @@
-"""The combined assessment: one document with the code scan, the runtime report, and a gate rollup.
+"""The combined assessment: one document with the static scan, the runtime report, and a gate rollup.
 
 ``build_assessment`` takes the two reports as their JSON dicts (``agentlatch.report/1`` and
 ``agentlatch.runtime-report/1``) and returns ``agentlatch.assessment/1`` (schema in ``schema.py``,
@@ -12,8 +12,8 @@ States, for each side of each gate:
 
 - ``findings``: at least one finding (or a failed audit trail) for this gate.
 - ``no_findings``: the checks ran and found nothing. Never a proof that the gate is met.
-- ``inconclusive``: only coverage notes, gate coverage was not recorded, or the audit trail is
-  not anchored. Not a pass.
+- ``inconclusive``: only coverage notes or gate errors (runtime finding ``kind`` other than
+  ``finding``), gate coverage was not recorded, or the audit trail is not anchored. Not a pass.
 - ``no_checks``: AgentLatch has no detector for this gate on this side.
 - ``not_run``: this side was not part of the run, or the gate did not run in it.
 - ``not_installed``: a plugin gate that no installed package provides.
@@ -27,7 +27,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agent_latch import __version__
-from agent_latch.catalog import DIAGNOSTICS, GATES, GATES_BY_ID, detectors_for
+from agent_latch.catalog import EU_AI_ACT_ARTICLES, GATES, GATES_BY_ID, detectors_for
+from agent_latch.report import SEVERITY_ORDER
+from agent_latch.scan_coverage import SKIP_REASONS
 
 ASSESSMENT_SCHEMA = "agentlatch.assessment/1"
 
@@ -41,8 +43,10 @@ DISABLED = "disabled"
 STATES = (FINDINGS, NO_FINDINGS, INCONCLUSIVE, NO_CHECKS, NOT_RUN, NOT_INSTALLED, DISABLED)
 
 _STATIC_MODES = {"static", "manifest", "dependency audit (opt-in)"}
-_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "unknown": 5}
 _AUDIT_GATE = "ALR15"
+# Which sides each catalog gate has a detector on, worked out once.
+_HAS_STATIC = {g.id: any(d.mode in _STATIC_MODES for d in detectors_for(g.id)) for g in GATES}
+_HAS_RUNTIME = {g.id: any(d.mode == "runtime" for d in detectors_for(g.id)) for g in GATES}
 _DISCLAIMER = (
     "Selected static checks and monitor-only runtime gates. A clean result means only that the "
     "enabled checks found nothing; it is not a certification or proof that the agent is secure."
@@ -53,10 +57,21 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _side(state: str, findings: list[Mapping[str, Any]], detail: str = "") -> dict[str, Any]:
+def _side(state: str, findings: list[Mapping[str, Any]], detail: str = "", *,
+          extra: int = 0) -> dict[str, Any]:
+    """``finding_count`` is the rows listed for this gate, plus ``extra`` verdicts that are not
+    rows (a failed audit trail); ``max_severity`` comes from the rows only."""
     severities = [str(item.get("severity") or "unknown") for item in findings]
-    worst = min(severities, key=lambda s: _SEVERITY_RANK.get(s, 5)) if severities else None
-    return {"state": state, "finding_count": len(findings), "max_severity": worst, "detail": detail}
+    worst = min(severities, key=lambda s: SEVERITY_ORDER.get(s, 5)) if severities else None
+    return {
+        "state": state, "finding_count": len(findings) + extra, "max_severity": worst,
+        "detail": detail,
+    }
+
+
+def _is_finding(item: Mapping[str, Any]) -> bool:
+    """A real finding, not a coverage note or a gate error. Static findings have no ``kind``."""
+    return item.get("kind", "finding") == "finding"
 
 
 def _gate_id(finding: Mapping[str, Any]) -> str:
@@ -76,8 +91,8 @@ def _by_gate(findings: Iterable[Mapping[str, Any]]) -> dict[str, list[Mapping[st
 def _static_side(gate_id: str, static: Mapping[str, Any] | None,
                  grouped: dict[str, list[Mapping[str, Any]]]) -> dict[str, Any]:
     if static is None:
-        return _side(NOT_RUN, [], "The code scan was not part of this run.")
-    if not any(d.mode in _STATIC_MODES for d in detectors_for(gate_id)):
+        return _side(NOT_RUN, [], "The static scan was not part of this run.")
+    if not _HAS_STATIC[gate_id]:
         return _side(NO_CHECKS, [], "AgentLatch has no code check for this gate.")
     found = grouped.get(gate_id, [])
     if found:
@@ -99,9 +114,9 @@ def _audit_side(runtime: Mapping[str, Any], found: list[Mapping[str, Any]]) -> d
     verdicts = _verdicts(runtime)
     failed = [v for v in verdicts if v.get("failed")]
     if failed or found:
-        rows = [*found, *({"severity": "high"} for _ in failed)]
         statuses = ", ".join(str(v.get("status")) for v in failed)
-        return _side(FINDINGS, rows, f"Audit trail: {statuses}." if statuses else "")
+        detail = f"Audit trail: {statuses}." if statuses else str(found[0].get("message") or "")
+        return _side(FINDINGS, found, detail, extra=len(failed))
     if not verdicts:
         return _side(NOT_RUN, [], "No ledger or event store was checked (--ledger, --database).")
     if any(v.get("status") == "unanchored" for v in verdicts):
@@ -121,18 +136,17 @@ def _coverage_entries(runtime: Mapping[str, Any]) -> dict[str, Mapping[str, Any]
 
 
 def _runtime_side(gate_id: str, runtime: Mapping[str, Any] | None,
-                  grouped: dict[str, list[Mapping[str, Any]]], *, plugin: bool) -> dict[str, Any]:
+                  grouped: dict[str, list[Mapping[str, Any]]],
+                  entries: dict[str, Mapping[str, Any]] | None, *, plugin: bool) -> dict[str, Any]:
     if runtime is None:
         return _side(NOT_RUN, [], "The runtime report was not part of this run.")
     found = grouped.get(gate_id, [])
     if gate_id == _AUDIT_GATE:
         return _audit_side(runtime, found)
-    if not plugin and not any(d.mode == "runtime" for d in detectors_for(gate_id)):
+    if not plugin and not _HAS_RUNTIME[gate_id]:
         return _side(NO_CHECKS, [], "AgentLatch has no runtime check for this gate.")
-    real = [item for item in found if str(item.get("rule_id")) not in DIAGNOSTICS]
-    if real:
+    if any(_is_finding(item) for item in found):
         return _side(FINDINGS, found)
-    entries = _coverage_entries(runtime)
     if entries is None:
         detail = "Gate coverage was not recorded for this run, so a clean result cannot be shown."
         if found:
@@ -162,18 +176,26 @@ def _runtime_side(gate_id: str, runtime: Mapping[str, Any] | None,
 def _gate_entry(gate_id: str, name: str, outcome: str, owasp: Iterable[str], *, plugin: bool,
                 static: Mapping[str, Any] | None, runtime: Mapping[str, Any] | None,
                 static_groups: dict[str, list[Mapping[str, Any]]],
-                runtime_groups: dict[str, list[Mapping[str, Any]]]) -> dict[str, Any]:
+                runtime_groups: dict[str, list[Mapping[str, Any]]],
+                entries: dict[str, Mapping[str, Any]] | None) -> dict[str, Any]:
     return {
         "id": gate_id,
         "name": name,
         "outcome": outcome,
         "owasp": list(owasp),
+        "eu_ai_act": [] if plugin else [
+            {"id": article, "name": EU_AI_ACT_ARTICLES.get(article, "")}
+            for article in GATES_BY_ID[gate_id].eu_ai_act
+        ],
+        "detectors": [] if plugin else [
+            {"id": d.id, "mode": d.mode} for d in detectors_for(gate_id)
+        ],
         "plugin": plugin,
         "static": (
             _side(NO_CHECKS, [], "A plugin gate has no code check.") if plugin
             else _static_side(gate_id, static, static_groups)
         ),
-        "runtime": _runtime_side(gate_id, runtime, runtime_groups, plugin=plugin),
+        "runtime": _runtime_side(gate_id, runtime, runtime_groups, entries, plugin=plugin),
     }
 
 
@@ -182,38 +204,98 @@ def gate_rollup(static: Mapping[str, Any] | None,
     """One entry per catalog gate (catalog order), then plugin gates seen in the runtime run."""
     static_groups = _by_gate(static.get("findings") or []) if static else {}
     runtime_groups = _by_gate(runtime.get("findings") or []) if runtime else {}
+    entries = _coverage_entries(runtime) if runtime is not None else None
+    common = {"static": static, "runtime": runtime, "static_groups": static_groups,
+              "runtime_groups": runtime_groups, "entries": entries}
     gates = [
-        _gate_entry(gate.id, gate.name, gate.outcome, gate.owasp, plugin=False, static=static,
-                    runtime=runtime, static_groups=static_groups, runtime_groups=runtime_groups)
+        _gate_entry(gate.id, gate.name, gate.outcome, gate.owasp, plugin=False, **common)
         for gate in GATES
     ]
     if runtime is not None:
         names: dict[str, str] = {}
-        for gate_id, entry in (_coverage_entries(runtime) or {}).items():
+        for gate_id, entry in (entries or {}).items():
             if gate_id not in GATES_BY_ID:
                 names[gate_id] = str(entry.get("name") or gate_id)
         for gate_id in runtime_groups:
             if gate_id and gate_id not in GATES_BY_ID:
                 names.setdefault(gate_id, gate_id)
         for gate_id in sorted(names):
-            gates.append(_gate_entry(
-                gate_id, names[gate_id], "", (), plugin=True, static=static, runtime=runtime,
-                static_groups=static_groups, runtime_groups=runtime_groups,
-            ))
+            gates.append(_gate_entry(gate_id, names[gate_id], "", (), plugin=True, **common))
     return gates
 
 
+def ungated_counts(static: Mapping[str, Any] | None,
+                   runtime: Mapping[str, Any] | None) -> dict[str, int]:
+    """Findings that belong to no gate in the rollup (for example the unreadable-manifest
+    diagnostic), so per-gate counts plus these always add up to the reports' totals."""
+    static_count = sum(1 for f in (static or {}).get("findings") or [] if not _gate_id(f))
+    runtime_count = sum(1 for f in (runtime or {}).get("findings") or [] if not _gate_id(f))
+    return {"static": static_count, "runtime": runtime_count}
+
+
+def _blocking(findings: Iterable[Mapping[str, Any]], fail_on: str) -> int:
+    """Findings at or above ``fail_on``, by the exit code's rule: ``unknown`` fails closed."""
+    threshold = SEVERITY_ORDER.get(fail_on)
+    if threshold is None:
+        return 0
+    return sum(
+        1 for f in findings
+        if f.get("severity") == "unknown" or SEVERITY_ORDER.get(f.get("severity"), 99) <= threshold
+    )
+
+
+def _trail_reasons(runtime: Mapping[str, Any]) -> list[str]:
+    reasons = []
+    trail = runtime.get("audit_trail")
+    if trail and trail.get("failed"):
+        reasons.append(f"Audit trail {trail.get('status')}: the runtime log cannot be trusted.")
+    store = runtime.get("event_store")
+    if store and not store.get("sealed", True):
+        reasons.append("Event store unsealed: its record cannot be checked.")
+    elif store and (store.get("verification") or {}).get("failed"):
+        status = store["verification"].get("status")
+        reasons.append(f"Event store {status}: the stored events cannot be trusted.")
+    return reasons
+
+
+def run_result(static: Mapping[str, Any] | None, runtime: Mapping[str, Any] | None, *,
+               fail_on: str, exit_code: int) -> dict[str, Any]:
+    """What the command decided: ``--fail-on``, the exit code it returned, and why, in the
+    words the terminal uses. The exit code is passed in, never recomputed here."""
+    reasons: list[str] = []
+    if static is not None and fail_on != "none":
+        count = _blocking(static.get("findings", []), fail_on)
+        if count:
+            reasons.append(f"{count} static-scan finding(s) at or above --fail-on {fail_on}.")
+    if runtime is not None:
+        trail = _trail_reasons(runtime)
+        reasons.extend(trail)
+        if not trail and fail_on != "none":
+            count = _blocking(runtime.get("findings", []), fail_on)
+            if count:
+                reasons.append(f"{count} runtime finding(s) at or above --fail-on {fail_on}.")
+    return {"fail_on": fail_on, "exit_code": exit_code, "reasons": reasons}
+
+
 def build_assessment(static: Mapping[str, Any] | None,
-                     runtime: Mapping[str, Any] | None) -> dict[str, Any]:
-    """The combined document. Both reports are embedded unchanged."""
+                     runtime: Mapping[str, Any] | None,
+                     *, generated_at: str | None = None,
+                     result: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The combined document. Both reports are embedded unchanged. ``generated_at`` defaults to
+    now (UTC); pass it for reproducible output. ``result`` is ``run_result(...)``, or None when
+    the caller did not decide an exit code."""
     if static is None and runtime is None:
-        raise ValueError("an assessment needs a code scan, a runtime report, or both")
+        raise ValueError("an assessment needs a static scan, a runtime report, or both")
     return {
         "report_schema": ASSESSMENT_SCHEMA,
         "scanner": {"name": "AgentLatch", "version": __version__},
-        "generated_at": _now(),
+        "generated_at": generated_at or _now(),
         "static": dict(static) if static is not None else None,
         "runtime": dict(runtime) if runtime is not None else None,
         "gates": gate_rollup(static, runtime),
+        "ungated": ungated_counts(static, runtime),
+        "result": dict(result) if result is not None else None,
+        # Plain-language meanings of codes the embedded reports use, so a reader needs no lookup.
+        "notes": {"skip_reasons": dict(SKIP_REASONS)},
         "disclaimer": _DISCLAIMER,
     }

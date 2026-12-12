@@ -78,7 +78,9 @@ src/agent_latch/
   sandbox.py      # ALR06 unsafe deserialization and unsandboxed code, ALR11-S01 trust_remote_code
   scope.py        # ALR17-S01 model-chosen URL (SSRF) and ALR17-S02 model-chosen path (traversal) in model-exposed tools; reuses agent_code's tool detection
   scan_coverage.py # ScanCoverage: files read, skipped (by reason) and not parsed; shown in every report, never changes findings or exit codes
-  schema.py       # JSON Schema for `--format json` (report_schema agentlatch.report/1); `python -I -m agent_latch.schema > docs/report-schema.json`
+  schema.py       # JSON Schemas: static `agentlatch.report/1`, runtime `agentlatch.runtime-report/1`, combined `agentlatch.assessment/1`; `python -I -m agent_latch.schema [report|runtime|assessment] > docs/<name>-schema.json`
+  assessment.py   # combined run (`scan PROJECT --runtime-result CSV`): both reports embedded unchanged, plus a per-gate rollup (state per side) and ungated counts
+  html_report.py  # self-contained HTML report: the assessment JSON embedded and escaped, a hash-based CSP, no network; templates/report.html is the page
   astutil.py      # cached ast.walk shared by the rule modules
   taint.py        # AG003/ALR13-S01: untrusted web/HTTP/tool output flowing into messages or memory
   prompts.py      # PRM001/PRM002/ALR01-S01 text checks shared by code, YAML, prompt files, manifests
@@ -87,7 +89,7 @@ src/agent_latch/
   owasp.py        # ASI01–ASI10 category IDs/names, rule→category map, coverage summary
   catalog.py      # gates ALR01–ALR17, detector→gate map, EU AI Act refs; renders docs/GATES.md
   suppress.py     # .agent-latch-ignore, inline ignores, pyproject excludes
-  report.py       # text, JSON, and SARIF renderers; severity ordering
+  report.py       # text, JSON, and SARIF renderers; severity ordering; write_report_file
   action_summary.py # GitHub Action job summary and SARIF URI rewrite (python -I -m agent_latch.action_summary)
   gates/          # runtime gate plugins discovered by the importer (monitor only, never block)
     __init__.py
@@ -111,7 +113,7 @@ src/agent_latch/
     importer.py   # RuntimeLogImporter: tails logs, writes events, runs gates; optional EventWriter (EventReader is the read-only view)
     sqlite_store.py # SQLiteEventStore (writer, seals rows, triggers) and SQLiteEventReader (read-only), stdlib sqlite3 (`--database`)
     connectors.py # optional connectors: contract, `--connector*` parsing, `env:` secrets, entry-point discovery, per-connector delivery (stdlib only; never touches `--database`)
-    results.py    # agent-latch --runtime-result: findings from gate-results.csv grouped by gate, plus the ledger and store verdicts
+    results.py    # agent-latch --runtime-result: findings from gate-results.csv grouped by gate, plus the ledger and store verdicts; collect_runtime_report / render_runtime_report; text, SARIF and JSON (runtime-report/1, each finding has outcome and kind: finding, coverage or gate_error)
     store_check.py # check_store: one read-only look at an event store (verdict, unsealed, or error); the ALR15-R02 finding
     autoimport.py # import_run: what `proxy` runs when it stops (the one-shot import over its own run folder, then a printed summary); never raises, `--no-import` skips it
     ledger/       # ALR15: tamper-evident hash chain over trace records, plus anchor points (stdlib, local)
@@ -147,7 +149,9 @@ tests/test_alr10_static_fresh.py    # the same rules on static_fixtures/alr10_st
 tests/test_alr17.py            # ALR17: static S01/S02 and runtime R01/R02, obfuscated addresses, encoded traversal, policy, leak-proof evidence
 tests/test_scan_coverage.py    # ScanCoverage: skipped, unparsed and environment accounting in every report format
 tests/test_report_schema.py    # verdict tiers, the low-confidence severity cap, and the JSON report schema (with a small built-in validator)
-tests/test_runtime_results.py  # runtime findings report, including a later gate's path and line
+tests/test_runtime_results.py  # runtime findings report, including a later gate's path and line, and its JSON form
+tests/test_assessment.py       # combined run, gate rollup states, exit codes and the assessment schema
+tests/test_html_report.py      # HTML report: data round-trip, hostile text, the CSP hashes, nothing loaded from the network
 tests/test_gate_plugins.py     # gate plugins: entry-point discovery and order, duplicates, skipped/unlicensed/disabled plugins, coverage file/report/SARIF, gates command, --no-plugin-gates, example plugin
 tests/gate_contract.py         # assert_gate_conforms: the contract every runtime gate passes (built in and plugin)
 tests/conftest.py              # hides gate plugins installed in the developer's environment from every test
@@ -200,7 +204,7 @@ agent-latch scan --format sarif --output agent-latch.sarif
 ```
 agent-latch [scan] [path] [--config MANIFEST] [--exclude PATH]... [--ignore-file FILE]
             [--project-ignores] [--dependencies] [-i/--interactive]
-            [--format text|json|sarif] [--output FILE] [--plain] [--min-severity LEVEL]
+            [--format text|json|sarif|html] [--output FILE] [--no-html] [--plain] [--min-severity LEVEL]
             [--fail-on none|low|medium|high|critical]
             [--runtime-result [CSV]] [--ledger FILE] [--anchor PATH] [--ledger-rows N]
             [--database FILE] [--database-anchor PATH] [-V]
@@ -232,7 +236,7 @@ Connectors are optional and explicit (`docs/connectors.md`, `docs/runtime.md`): 
 
 **Stores are append-only and sealed.** Every row carries `seal_seq`, `seal_prev` and `seal_digest`, computed in `runtime/ledger/event_seal.py` (never by the database), chained like the trace ledger under its own domain tag. A saved key is never overwritten. `import-logs --database` checks the store before it adds anything and refuses a store that no longer matches its seals, its table layout or its anchor (exit `1`, never repaired or re-sealed, and no forged head is anchored, as long as the agent cannot write the store: someone who can write it can still append a correctly sealed row before it is published, so keep the store in another OS user or container, and protect the trace and payload files too, because the importer seals and anchors whatever they hold; found at start nothing is added, found while it runs it stops before saving or publishing anything newer); `--anchor PATH` publishes the newest seal (one anchor file per chain), and `verify --database FILE [--anchor PATH]` and `agent-latch --runtime-result --database FILE [--database-anchor PATH]` report the same six verdicts (both through `store_check.check_store`). A store that does not seal its rows is never accepted silently: `import-logs` warns, refuses `--anchor` with it, and writes an `ALR15-R02` row to `gate-results.csv`; the report raises `ALR15-R02` for an older unsealed database and exits `1`. Database guards (the SQLite triggers in migration 4) are an extra and nothing relies on them; the protection is the seal, the anchor and keeping the store in another OS user or container. A new store implements the writer and reader contracts and passes `tests/store_contract.py`. Never edit a shipped migration; append one. Docs: `docs/ledger.md` (model), `docs/ledger-reference.md` (formats and exit codes), `docs/audit-trail-dev/` (build, test, debug).
 
-The proxy seals every trace record into a local hash chain by default (`--ledger FILE` sets the path, `--no-ledger` turns it off), and `anchor` publishes one short digest to a path the operator chooses. `verify` and `agent-latch --runtime-result --ledger FILE [--anchor PATH]` report `intact`, `unanchored`, `tampered`, `deleted`, `rewritten` or `missing`. `verify PATH` finds the trace beside a ledger by name, and `verify FOLDER [--all]` checks every ledger below it and prints one row each. The report adds a per-record audit table (`--ledger-rows N`, default 20, problem records always shown), and `--runtime-result ... --format sarif` exports the verdict (rule `ALR15-R01`) with the runtime findings; `--format json` is refused there. Standard library only, no network, never in the request path: an append failure warns once on stderr and the call continues. The verifier lives in `runtime/ledger/`, not in `gates/` (that package is for per-event plugins). Docs: `docs/ledger.md` (model), `docs/ledger-setup.md`, `docs/ledger-reference.md`, `docs/ledger-operations.md`.
+The proxy seals every trace record into a local hash chain by default (`--ledger FILE` sets the path, `--no-ledger` turns it off), and `anchor` publishes one short digest to a path the operator chooses. `verify` and `agent-latch --runtime-result --ledger FILE [--anchor PATH]` report `intact`, `unanchored`, `tampered`, `deleted`, `rewritten` or `missing`. `verify PATH` finds the trace beside a ledger by name, and `verify FOLDER [--all]` checks every ledger below it and prints one row each. The report adds a per-record audit table (`--ledger-rows N`, default 20, problem records always shown), and `--runtime-result ... --format sarif` exports the verdict (rule `ALR15-R01`) with the runtime findings; `--format json` writes `agentlatch.runtime-report/1` there. Standard library only, no network, never in the request path: an append failure warns once on stderr and the call continues. The verifier lives in `runtime/ledger/`, not in `gates/` (that package is for per-event plugins). Docs: `docs/ledger.md` (model), `docs/ledger-setup.md`, `docs/ledger-reference.md`, `docs/ledger-operations.md`.
 
 Exit codes are `0` for passed, `1` for findings at or above `--fail-on` (unknown severity fails closed), and `2` for a scan or configuration error. The GitHub Action relies on these values, so do not change them. One deliberate addition: a runtime report with `--ledger` exits `1` when the trail fails verification even with `--fail-on none` (log integrity is not a severity threshold), and `2` when the ledger path is missing; a run without `--ledger` is unchanged. `import-logs` exits `1` when it refuses a store that fails its check (the same meaning `1` has for `verify`) and `2` for a configuration or storage error, as before.
 
@@ -308,7 +312,9 @@ Runtime gates are monitor-only plugins in `agent_latch/gates/` (one module per g
 - Noisy rules report findings in test files at low severity instead of dropping them, so real problems in tests stay visible: `SEC001` itself, and `findings.TEST_DEMOTED_RULES` (`PY001`, `AG004`, `AG006`, `AG007`, `ALR10-S01`, `ALR10-S02`, `ALR14-S01`, `ALR17-S01`, `ALR17-S02`) through `demote_test_findings`.
 - **Scan coverage is part of every static report.** `rules.scan_project_with_coverage` returns the findings plus a `ScanCoverage` (files read, skipped by reason, Python/YAML files that did not parse, installed environments skipped). A new skip path in the walker must record itself there, never skip silently. Coverage does not change findings, severity or exit codes, and ignore rules never hide it.
 - **Verdict and severity cap.** Each finding has a `verdict` derived from `confidence` (`strong`, `probable`, `needs_review`; never "confirmed"). `findings.cap_by_confidence` runs in the project scan and lowers a low-confidence `high`/`critical` finding to `medium` ("severity requires impact"). Give a new heuristic rule an honest `confidence`; do not use `high` severity with `low` confidence.
-- **The JSON report has a schema** (`schema.py`, `docs/report-schema.json`, `report_schema` = `agentlatch.report/1`). A change to the JSON shape updates the schema, regenerates the file, and bumps the version in the name when it breaks readers. `tests/test_report_schema.py` validates real reports against it.
+- **The JSON reports have schemas** (`schema.py`; `docs/report-schema.json` for `agentlatch.report/1`, `docs/runtime-report-schema.json` for `agentlatch.runtime-report/1`, `docs/assessment-schema.json` for `agentlatch.assessment/1`). A change to the JSON shape updates the schema, regenerates the file, and bumps the version in the name when it breaks readers. The runtime and assessment schemas allow unnamed properties, so adding a field is not a break. `tests/test_report_schema.py`, `tests/test_runtime_results.py` and `tests/test_assessment.py` validate real reports against them.
+- **HTML report.** Every `agent-latch` report run writes a self-contained page (`html_report.py`, `templates/report.html`) and prints `Full report (contains findings, share with care): file://...` as the last line on stderr; `--no-html` turns it off. A static scan writes `~/agent-latch/reports/<target>-<hash>.html` (one per target, overwritten); a runtime or combined report writes `report.html` beside the results file. A default location is never inside the scanned project (it falls back to the reports folder, else nothing is written, with a note). Pages are written atomically with mode `0600`, absolute paths are cut to names (`html_report.shareable`), and a failure to write the default page only warns. `--format html` is the page itself: to `--output`, or alone on stdout. The page loads nothing (hash-based CSP, no CDN) and renders every value with `textContent`; tests run with a private home (`tests/conftest.py`).
+- **Combined run.** `agent-latch scan PROJECT --runtime-result CSV` (the `scan` verb is what makes it combined; `agent-latch PATH --runtime-result CSV` stays runtime only) shows both reports, writes `agentlatch.assessment/1` with `--format json`, refuses SARIF and text `--output`, and exits with the worse of the two codes. A gate side is `no_findings` only when its checks ran; a missing side is `not_run`, coverage notes and gate errors are `inconclusive`.
 - `--min-severity` filters what is reported, never what fails: the CLI rejects a `--min-severity` above `--fail-on`, keeps unknown severity, and every report counts hidden findings.
 - Use `astutil.walk` instead of `ast.walk` for whole-file or whole-function traversals; every rule walks the same tree.
 - Sort findings deterministically (path, line, rule ID) so reports and SARIF stay stable.
@@ -352,6 +358,7 @@ Before building a check, look at how established open-source tools handle it. Bo
 
 - `README.md`: overview, install, the five how-to sections (scan, CI, runtime monitor, ledger, connect an app), FAQ, limitations, roadmap
 - `docs/getting-started.md`: install (incl. Windows), options, ignores, output formats, exit codes, troubleshooting
+- `docs/html-report.md`: the HTML report every run writes: sections, where the file goes, `--no-html` and `--format html`, the combined static and runtime run, safety and sharing
 - `docs/agent-manifest.md`: manifest schema and checks
 - `docs/ci.md`: pre-commit, GitHub Action inputs and outputs, other CI
 - `docs/RULES.md`: per-rule detection, OWASP mapping, blind spots

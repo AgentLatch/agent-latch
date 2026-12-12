@@ -16,9 +16,10 @@ from rich.text import Text
 from rich_argparse import RawDescriptionRichHelpFormatter
 
 from agent_latch import __version__
-from agent_latch.assessment import build_assessment
+from agent_latch.assessment import build_assessment, run_result
 from agent_latch.catalog import display_id
 from agent_latch.findings import dedupe
+from agent_latch.html_report import default_path, render_html, shareable, write_html
 from agent_latch.manifest import ManifestError, find_manifest, scan_manifest
 from agent_latch.owasp import OWASP_AGENTIC_TITLE, category_label, coverage, coverage_status
 from agent_latch.report import (
@@ -27,6 +28,7 @@ from agent_latch.report import (
     sarif_report,
     severity_sort_key,
     text_report,
+    write_report_file,
 )
 from agent_latch.rules import (
     DependencyAuditError,
@@ -36,8 +38,8 @@ from agent_latch.rules import (
 )
 from agent_latch.runtime.results import (
     collect_runtime_report,
+    print_runtime_summary,
     render_runtime_report,
-    report_runtime_results,
     runtime_dict,
     runtime_exit_code,
 )
@@ -55,7 +57,7 @@ _EPILOG = """\
   [cyan]agent-latch --interactive[/cyan]                          guided scan
   [cyan]agent-latch --runtime-result[/cyan]                       print the runtime gate report
   [cyan]agent-latch scan . --runtime-result RUN/gate-results.csv[/cyan]
-                                                     code scan and runtime report together
+                                                     static scan and runtime report together
 
 [dim]Scans run locally. Findings are heuristics, not a security certification.[/dim]
 """
@@ -189,8 +191,25 @@ def build_parser() -> argparse.ArgumentParser:
             " problem is always listed. 0 lists all records"
         ),
     )
-    output.add_argument("--format", choices=("text", "json", "sarif"), default="text", help="Report format (default: text)")
+    output.add_argument(
+        "--format",
+        choices=("text", "json", "sarif", "html"),
+        default="text",
+        help=(
+            "Report format (default: text). html writes the HTML report to --output (the terminal"
+            " report is still shown), or to stdout without --output"
+        ),
+    )
     output.add_argument("--output", metavar="FILE", help="Write report to a file instead of stdout")
+    output.add_argument(
+        "--no-html",
+        action="store_true",
+        help=(
+            "Do not write the HTML report. By default every run writes one (a static scan to"
+            " ~/agent-latch/reports/, a runtime or combined report beside the runtime results;"
+            " never inside the scanned project) and prints its link last"
+        ),
+    )
     output.add_argument(
         "--plain",
         action="store_true",
@@ -273,14 +292,14 @@ def _render_findings(console: Console, findings: list[Finding]) -> None:
     console.print("[dim]Findings need human review; they are not a security certification.[/dim]")
 
 
-def _print_fail_summary(blocking: list[Finding], fail_on: str) -> None:
+def _print_fail_summary(blocking: list[Finding], fail_on: str, label: str = "") -> None:
     # stderr keeps machine-readable stdout (json/sarif) intact; color only on a terminal.
     console = Console(stderr=True, highlight=False, soft_wrap=True)
     rule_width = max(len(display_id(finding.rule_id)) for finding in blocking)
     locations = [f"{finding.path}:{finding.line}" for finding in blocking]
     location_width = max(len(location) for location in locations)
     console.print(
-        f"\n[bold red]✗ Failing (exit 1):[/] {len(blocking)} finding(s) at or above "
+        f"\n[bold red]✗ Failing (exit 1):[/] {len(blocking)} {label}finding(s) at or above "
         f"[bold]--fail-on {fail_on}[/]"
     )
     for finding, location in zip(blocking, locations):
@@ -484,11 +503,18 @@ class StaticScan:
     def shown_min(self) -> str | None:
         return self.min_severity if self.min_severity != "info" else None
 
-    def report_args(self) -> tuple:
-        return (
-            self.findings, str(self.target), self.dependency_manifests, self.manifest_text,
-            self.suppressed, self.shown_min, self.hidden, self.scan_coverage,
-        )
+    def report_kwargs(self) -> dict:
+        """The arguments every static report renderer takes, by name."""
+        return {
+            "findings": self.findings,
+            "scanned_path": str(self.target),
+            "dependency_manifests": self.dependency_manifests,
+            "manifest": self.manifest_text,
+            "suppressed": self.suppressed,
+            "min_severity": self.shown_min,
+            "hidden": self.hidden,
+            "scan_coverage": self.scan_coverage,
+        }
 
 
 def _check_min_severity(args: argparse.Namespace) -> bool:
@@ -572,11 +598,12 @@ def _show_static_text(args: argparse.Namespace, scan: StaticScan) -> None:
             scan.suppressed, args.min_severity, scan.hidden, scan.scan_coverage,
         )
     else:
-        print(text_report(*scan.report_args()))
+        print(text_report(**scan.report_kwargs()))
 
 
-def static_exit_code(findings: list[Finding], fail_on: str) -> int:
-    """0, or 1 (with a summary on stderr) when a finding is at or above ``--fail-on``."""
+def static_exit_code(findings: list[Finding], fail_on: str, label: str = "") -> int:
+    """0, or 1 (with a summary on stderr) when a finding is at or above ``--fail-on``.
+    ``label`` names the findings in that summary (``static-scan `` in a combined run)."""
     if fail_on == "none":
         return 0
     severity_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -588,22 +615,8 @@ def static_exit_code(findings: list[Finding], fail_on: str) -> int:
     ]
     if not blocking:
         return 0
-    _print_fail_summary(blocking, fail_on)
+    _print_fail_summary(blocking, fail_on, label)
     return 1
-
-
-def _write_report(report: str, output: Path, report_format: str, count: int) -> bool:
-    try:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(report + "\n", encoding="utf-8")
-    except OSError as exc:
-        print(
-            f"Error: could not write the {report_format} report to {output}: {exc}",
-            file=sys.stderr,
-        )
-        return False
-    print(f"Wrote {report_format} report with {count} finding(s) to {output}", file=sys.stderr)
-    return True
 
 
 def combined_exit_code(*codes: int) -> int:
@@ -611,6 +624,58 @@ def combined_exit_code(*codes: int) -> int:
     if 2 in codes:
         return 2
     return 1 if 1 in codes else 0
+
+
+def _finish_html(
+    args: argparse.Namespace,
+    code: int,
+    *,
+    static: dict | None,
+    runtime: dict | None,
+    target: Path | None,
+    results: Path | None,
+) -> int:
+    """Write the HTML report for this run and print its link as the last line; return the exit
+    code. The default file is an extra: failing to write it warns and keeps ``code``. With
+    ``--format html`` the page is the report itself, so a write failure exits 2."""
+    explicit = args.format == "html"
+    if code == 2 or (args.no_html and not explicit):
+        return code
+    document = build_assessment(
+        static, runtime, result=run_result(static, runtime, fail_on=args.fail_on, exit_code=code)
+    )
+    if explicit and not args.output:
+        # Bytes, not text: the page declares UTF-8 and its CSP hashes the exact script, so the
+        # console code page (cp1252 on Windows) or \r\n line endings would break both.
+        page = render_html(shareable(document)).encode("utf-8")
+        sys.stdout.flush()
+        buffer = getattr(sys.stdout, "buffer", None)
+        if buffer is None:
+            sys.stdout.write(page.decode("utf-8"))
+        else:
+            buffer.write(page)
+            buffer.flush()
+        return code
+    path = Path(args.output).expanduser() if explicit else default_path(target, results)
+    if path is None:
+        print(
+            "Note: no HTML report was written: its default location is inside the scanned"
+            " project. Use --format html --output FILE to choose a place.",
+            file=sys.stderr,
+        )
+        return code
+    try:
+        written = write_html(document, path)
+    except OSError as error:
+        print(
+            f"{'Error' if explicit else 'Warning'}: could not write the HTML report to {path}:"
+            f" {error}",
+            file=sys.stderr,
+        )
+        return 2 if explicit else code
+    sys.stdout.flush()
+    print(f"Full report (contains findings, share with care): {written.as_uri()}", file=sys.stderr)
+    return code
 
 
 def _runtime_paths(args: argparse.Namespace) -> dict:
@@ -624,19 +689,48 @@ def _runtime_paths(args: argparse.Namespace) -> dict:
     }
 
 
+def _runtime_main(args: argparse.Namespace) -> int:
+    """``agent-latch --runtime-result CSV``: the runtime report alone. Nothing is scanned, so the
+    HTML report always goes beside the results file."""
+    runtime = collect_runtime_report(
+        Path(args.runtime_result).expanduser(), Path(args.path).expanduser().resolve(),
+        min_severity=args.min_severity, **_runtime_paths(args),
+    )
+    if isinstance(runtime, int):
+        return runtime
+    if args.format == "html" and not args.output:
+        code = runtime_exit_code(runtime, args.fail_on)
+        if code != 2:
+            print_runtime_summary(runtime)
+    else:
+        machine = args.format in {"json", "sarif"}
+        code = render_runtime_report(
+            runtime, plain=args.plain, fail_on=args.fail_on,
+            output_format=args.format if machine else "text",
+            output=Path(args.output).expanduser() if machine and args.output else None,
+            ledger_rows_limit=args.ledger_rows,
+        )
+    if code == 2:
+        return code
+    return _finish_html(
+        args, code, static=None, runtime=runtime_dict(runtime, ledger_rows_limit=args.ledger_rows),
+        target=None, results=runtime.csv_path,
+    )
+
+
 def _combined_main(args: argparse.Namespace) -> int:
-    """``agent-latch scan PROJECT --runtime-result CSV``: the code scan and the runtime report in
+    """``agent-latch scan PROJECT --runtime-result CSV``: the static scan and the runtime report in
     one run. Text shows both reports; JSON writes the combined assessment."""
     if args.format == "sarif":
         print(
             "Error: a combined run (scan with --runtime-result) writes text or json. For SARIF,"
-            " run the code scan and the runtime report separately.",
+            " run the static scan and the runtime report separately.",
             file=sys.stderr,
         )
         return 2
     if args.format == "text" and args.output:
         print(
-            "Error: a combined run writes --output only with --format json",
+            "Error: a combined run writes --output only with --format json or html",
             file=sys.stderr,
         )
         return 2
@@ -654,30 +748,53 @@ def _combined_main(args: argparse.Namespace) -> int:
     if args.format == "json":
         if runtime.ledger_missing:
             return runtime_exit_code(runtime, args.fail_on)  # prints why, exit 2
-        document = build_assessment(report_dict(*scan.report_args()), runtime_dict(runtime))
+        static = report_dict(**scan.report_kwargs())
+        runtime_doc = runtime_dict(runtime, ledger_rows_limit=args.ledger_rows)
+        code = combined_exit_code(
+            static_exit_code(scan.findings, args.fail_on, "static-scan "),
+            runtime_exit_code(runtime, args.fail_on),
+        )
+        result = run_result(static, runtime_doc, fail_on=args.fail_on, exit_code=code)
+        document = build_assessment(static, runtime_doc, result=result)
         text = json.dumps(document, indent=2, ensure_ascii=False)
         count = len(scan.findings) + len(runtime.alerts)
         if args.output:
-            if not _write_report(text, Path(args.output).expanduser(), "json", count):
+            if not write_report_file(text, Path(args.output).expanduser(), "json", count):
                 return 2
         else:
             print(text)
-        return combined_exit_code(
-            static_exit_code(scan.findings, args.fail_on),
-            runtime_exit_code(runtime, args.fail_on),
+            print_runtime_summary(runtime)  # the report is on stdout; the verdicts go to stderr
+        return _finish_html(args, code, static=static, runtime=runtime_doc,
+                            target=scan.target, results=runtime.csv_path)
+    if args.format == "html" and not args.output:
+        # The page is on stdout, so the reports' summaries go to stderr.
+        if runtime.ledger_missing:
+            return runtime_exit_code(runtime, args.fail_on)
+        static_code = static_exit_code(scan.findings, args.fail_on, "static-scan ")
+        print_runtime_summary(runtime)
+        code = combined_exit_code(static_code, runtime_exit_code(runtime, args.fail_on))
+    else:
+        # Each report is followed by its own failure summary, so the two never read as one count.
+        _show_static_text(args, scan)
+        static_code = static_exit_code(scan.findings, args.fail_on, "static-scan ")
+        print()
+        runtime_code = render_runtime_report(
+            runtime, plain=args.plain, fail_on=args.fail_on, ledger_rows_limit=args.ledger_rows
         )
-    _show_static_text(args, scan)
-    print()
-    runtime_code = render_runtime_report(
-        runtime, plain=args.plain, fail_on=args.fail_on, ledger_rows_limit=args.ledger_rows
+        code = combined_exit_code(static_code, runtime_code)
+    if code == 2:
+        return code
+    return _finish_html(
+        args, code, static=report_dict(**scan.report_kwargs()),
+        runtime=runtime_dict(runtime, ledger_rows_limit=args.ledger_rows),
+        target=scan.target, results=runtime.csv_path,
     )
-    return combined_exit_code(static_exit_code(scan.findings, args.fail_on), runtime_code)
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     # "scan" is an optional verb; `agent-latch <path>` keeps working. Use ./scan for a folder named scan.
-    # With --runtime-result, the verb also runs the code scan (a combined run).
+    # With --runtime-result, the verb also runs the static scan (a combined run).
     explicit_scan = argv[:1] == ["scan"]
     if explicit_scan:
         argv = argv[1:]
@@ -688,6 +805,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.database_anchor is not None and args.database is None:
         print("Error: --database-anchor needs --database", file=sys.stderr)
         return 2
+    if args.no_html and args.format == "html":
+        print("Error: --no-html cannot be used with --format html", file=sys.stderr)
+        return 2
     if args.database is not None and args.runtime_result is None:
         print("Error: --database needs --runtime-result", file=sys.stderr)
         return 2
@@ -697,17 +817,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         if explicit_scan:
             return _combined_main(args)
-        return report_runtime_results(
-            Path(args.runtime_result).expanduser(),
-            Path(args.path).expanduser().resolve(),
-            plain=args.plain,
-            min_severity=args.min_severity,
-            fail_on=args.fail_on,
-            output_format=args.format,
-            output=Path(args.output).expanduser() if args.output else None,
-            ledger_rows_limit=args.ledger_rows,
-            **_runtime_paths(args),
-        )
+        return _runtime_main(args)
     if args.interactive:
         return interactive_main()
 
@@ -717,25 +827,23 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(scan, int):
         return scan
 
-    if args.format == "json":
-        report = json_report(*scan.report_args())
-    elif args.format == "sarif":
-        report = sarif_report(*scan.report_args())
+    if args.format == "html":
+        if args.output:
+            _show_static_text(args, scan)  # the page goes to the file; the terminal gets the table
+    elif args.format == "text" and not args.output:
+        _show_static_text(args, scan)
     else:
-        report = text_report(*scan.report_args())
-
-    if args.format == "text" and not args.output and not args.plain and sys.stdout.isatty():
-        _render_scan(
-            Console(), scan.findings, scan.target, scan.manifest, scan.dependency_manifests,
-            scan.suppressed, args.min_severity, scan.hidden, scan.scan_coverage,
-        )
-    elif args.output:
-        if not _write_report(report, Path(args.output).expanduser(), args.format,
-                             len(scan.findings)):
-            return 2
-    else:
-        print(report)
-    return static_exit_code(scan.findings, args.fail_on)
+        renderer = {"json": json_report, "sarif": sarif_report, "text": text_report}[args.format]
+        report = renderer(**scan.report_kwargs())
+        if args.output:
+            if not write_report_file(report, Path(args.output).expanduser(), args.format,
+                                     len(scan.findings)):
+                return 2
+        else:
+            print(report)
+    code = static_exit_code(scan.findings, args.fail_on)
+    return _finish_html(args, code, static=report_dict(**scan.report_kwargs()), runtime=None,
+                        target=scan.target, results=None)
 
 
 if __name__ == "__main__":

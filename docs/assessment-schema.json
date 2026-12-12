@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/AgentLatch/agent-latch/blob/main/docs/assessment-schema.json",
-  "title": "AgentLatch assessment (code scan and runtime report)",
+  "title": "AgentLatch assessment (static scan and runtime report)",
   "type": "object",
   "required": [
     "report_schema",
@@ -10,9 +10,11 @@
     "static",
     "runtime",
     "gates",
+    "ungated",
+    "result",
+    "notes",
     "disclaimer"
   ],
-  "additionalProperties": false,
   "properties": {
     "report_schema": {
       "const": "agentlatch.assessment/1"
@@ -65,11 +67,12 @@
           "name",
           "outcome",
           "owasp",
+          "eu_ai_act",
+          "detectors",
           "plugin",
           "static",
           "runtime"
         ],
-        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string",
@@ -87,6 +90,43 @@
               "type": "string"
             }
           },
+          "eu_ai_act": {
+            "description": "EU AI Act articles the gate is relevant to (informational).",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "detectors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "mode"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "mode": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "plugin": {
             "type": "boolean"
           },
@@ -95,6 +135,75 @@
           },
           "runtime": {
             "$ref": "#/$defs/gate_side"
+          }
+        }
+      }
+    },
+    "ungated": {
+      "description": "Findings in either report that belong to no gate in the rollup.",
+      "type": "object",
+      "required": [
+        "static",
+        "runtime"
+      ],
+      "properties": {
+        "static": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runtime": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "result": {
+      "description": "What the command decided: --fail-on, its exit code and the reasons, as the terminal words them. null when no exit code was decided.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "fail_on",
+        "exit_code",
+        "reasons"
+      ],
+      "properties": {
+        "fail_on": {
+          "enum": [
+            "none",
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        "exit_code": {
+          "enum": [
+            0,
+            1,
+            2
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "notes": {
+      "description": "Plain-language meanings of codes the embedded reports use.",
+      "type": "object",
+      "required": [
+        "skip_reasons"
+      ],
+      "properties": {
+        "skip_reasons": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
           }
         }
       }
@@ -431,12 +540,15 @@
         "findings",
         "gate_coverage",
         "gate_coverage_problem",
+        "gate_coverage_summary",
+        "other_results",
+        "events",
         "audit_trail",
+        "ledger_records",
         "event_store",
         "note",
         "disclaimer"
       ],
-      "additionalProperties": false,
       "properties": {
         "report_schema": {
           "const": "agentlatch.runtime-report/1"
@@ -510,6 +622,65 @@
             "null"
           ]
         },
+        "gate_coverage_summary": {
+          "description": "The gate coverage lines the terminal prints, word for word.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "other_results": {
+          "description": "Gate results that are not findings (passes, per-scan summaries, findings the operator policy suppressed), each with its reason. rows holds at most 5000.",
+          "type": "object",
+          "required": [
+            "total",
+            "rows"
+          ],
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rows": {
+              "description": "Each row is a finding object plus reason: pass, summary, suppressed or not_a_finding.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/runtime_finding"
+              }
+            }
+          }
+        },
+        "events": {
+          "description": "The recorded MCP traffic from events.csv beside the results file (excerpts masked by the proxy); rows holds at most 5000. null when the file is absent.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "file",
+            "run_id",
+            "total",
+            "rows"
+          ],
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
+        },
         "audit_trail": {
           "anyOf": [
             {
@@ -519,6 +690,62 @@
               "$ref": "#/$defs/runtime_verification"
             }
           ]
+        },
+        "ledger_records": {
+          "description": "The audit table the terminal prints: every problem record, then the newest intact ones up to limit (--ledger-rows; 0 means all). null without --ledger.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "limit",
+            "not_shown",
+            "rows"
+          ],
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_shown": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "seq",
+                  "time",
+                  "method",
+                  "stage",
+                  "digest",
+                  "state"
+                ],
+                "properties": {
+                  "seq": {
+                    "type": "integer"
+                  },
+                  "time": {
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "stage": {
+                    "type": "string"
+                  },
+                  "digest": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
         },
         "event_store": {
           "type": [
@@ -531,7 +758,6 @@
             "unsealed_reason",
             "verification"
           ],
-          "additionalProperties": false,
           "properties": {
             "path": {
               "type": "string"
@@ -573,7 +799,6 @@
         "max_severity",
         "detail"
       ],
-      "additionalProperties": false,
       "properties": {
         "state": {
           "enum": [
@@ -770,9 +995,12 @@
         "recorded_gate",
         "title",
         "severity",
+        "outcome",
+        "kind",
         "message",
         "location",
         "source",
+        "details",
         "entity",
         "event_order",
         "owasp",
@@ -780,7 +1008,6 @@
         "evidence",
         "fingerprint"
       ],
-      "additionalProperties": false,
       "properties": {
         "rule_id": {
           "type": "string",
@@ -795,7 +1022,6 @@
             "id",
             "name"
           ],
-          "additionalProperties": false,
           "properties": {
             "id": {
               "type": "string",
@@ -825,6 +1051,23 @@
             "unknown"
           ]
         },
+        "outcome": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "finding",
+            "coverage",
+            "gate_error"
+          ]
+        },
+        "details": {
+          "description": "The gate's other fields (stage, family, record, counters).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "message": {
           "type": "string"
         },
@@ -841,7 +1084,6 @@
             "line",
             "column"
           ],
-          "additionalProperties": false,
           "properties": {
             "path": {
               "type": "string"
@@ -914,7 +1156,6 @@
         "trace_checked",
         "issues"
       ],
-      "additionalProperties": false,
       "properties": {
         "status": {
           "enum": [
@@ -979,7 +1220,6 @@
               "seq",
               "detail"
             ],
-            "additionalProperties": false,
             "properties": {
               "kind": {
                 "type": "string"

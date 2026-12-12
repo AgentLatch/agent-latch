@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="__AGENTLATCH_CSP__">
+<meta name="color-scheme" content="light">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>AgentLatch report</title>
+<style>
+:root {
+  /* agentlatch.io tokens */
+  --page: #FFFFFF; --paper: #ECE9E2; --paper-soft: #E2DED4; --paper-sink: #D8D3C7;
+  --ink: #121211; --ink-soft: #33322F; --ink-muted: #6B6861; --ink-faint: #9C9A93;
+  --hair: rgba(18, 18, 17, 0.16); --hair-soft: rgba(18, 18, 17, 0.08);
+  --signal: #5B2A9E; --signal-bright: #7C3AED; --signal-light: #A78BFA; --signal-deep: #43206F;
+  --signal-wash: #EBE3F6;
+  /* Severity: the site's signal hues mark dots, bars and borders; text uses the darker tones the
+     site sets on light pages, so small labels stay readable on white. */
+  --critical: #B91C1C; --critical-text: #FFFFFF;
+  --high: #F0524F; --high-text: #B91C1C; --high-wash: rgba(240, 82, 79, 0.06);
+  --medium: #F59E0B; --medium-line: #D97706; --medium-text: #B45309; --medium-wash: rgba(245, 197, 66, 0.10);
+  --low: #4C8DF6; --low-text: #1D4ED8;
+  --info: #9C9A93; --info-text: #6B6861;
+  --ok: #3FB67D; --ok-line: #15803D; --ok-text: #166534; --ok-wash: rgba(63, 182, 125, 0.08);
+  --display: "Syne", "Plus Jakarta Sans", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --body: "Plus Jakarta Sans", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--page); color: var(--ink); }
+body { font: 16px/1.5 var(--body); -webkit-font-smoothing: antialiased; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 32px; }
+.mono { font-family: var(--mono); }
+.muted { color: var(--ink-muted); }
+.faint { color: var(--ink-faint); }
+.kicker { font: 400 0.7rem/1.4 var(--mono); letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink-muted); }
+.kicker b { font-weight: 400; color: var(--signal); }
+.label { font: 500 0.68rem/1.5 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-muted); }
+h1, h2, h3 { font-family: var(--display); color: var(--ink); margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 800; line-height: 1.02; letter-spacing: -0.03em; }
+h1 em { font-style: normal; color: var(--signal); }
+h2 { font-size: 1.6rem; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
+a { color: var(--signal); text-underline-offset: 2px; }
+a:hover { color: var(--signal-bright); }
+
+/* header bar, as on agentlatch.io */
+.top { position: sticky; top: 0; z-index: 5; background: rgba(255, 255, 255, 0.95); border-bottom: 1px solid var(--hair); }
+.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 64px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; }
+.brand svg { width: 28px; height: 28px; flex: none; }
+.wordmark { display: inline-flex; align-items: baseline; gap: 3px; font: 800 1.35rem/1 var(--display); letter-spacing: -0.03em; }
+.wordmark b { font-weight: 800; color: var(--signal-bright); }
+.wordmark i { display: inline-block; width: 7px; height: 7px; background: var(--signal-bright); }
+.brand .version { font: 0.68rem/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-muted); }
+
+/* badges and tags: square, outlined, mono (the gate catalog's status style) */
+.badge { display: inline-block; white-space: nowrap; border: 1px solid var(--hair); padding: 4px 10px; font: 400 0.62rem/1.3 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-soft); background: transparent; }
+.tag { display: inline-block; border: 1px solid var(--hair); padding: 2px 8px; font: 0.66rem/1.5 var(--mono); color: var(--ink-muted); }
+.tag.off { color: var(--ink-faint); border-style: dashed; }
+.badge.sev-critical { background: var(--critical); border-color: var(--critical); color: var(--critical-text); font-weight: 700; }
+.badge.sev-high { border-color: var(--high); color: var(--high-text); font-weight: 700; }
+.badge.sev-medium { border-color: var(--medium-line); color: var(--medium-text); font-weight: 700; }
+.badge.sev-low { border-color: var(--low); color: var(--low-text); font-weight: 700; }
+.badge.sev-info { border-color: var(--hair); color: var(--info-text); }
+.badge.sev-unknown { border-color: var(--ink-faint); border-style: dashed; color: var(--ink-soft); font-weight: 700; }
+.badge.st-findings { border-color: var(--high); color: var(--high-text); }
+.badge.st-no_findings { border-color: var(--ok-line); color: var(--ok-text); }
+.badge.st-inconclusive, .badge.st-disabled, .badge.note { border-color: var(--medium-line); color: var(--medium-text); }
+.badge.st-no_checks, .badge.st-not_run, .badge.st-not_installed { border-color: var(--hair); color: var(--ink-faint); }
+.badge.static { border-color: var(--hair); color: var(--ink-soft); }
+.badge.runtime { border-color: var(--signal); color: var(--signal); }
+
+/* severity and verdict colours for words, dots and bars */
+.t-critical, .t-high, .t-bad { color: var(--high-text); }
+.t-medium, .t-warn { color: var(--medium-text); }
+.t-low { color: var(--low-text); }
+.t-info, .t-unknown, .t-none { color: var(--ink-faint); }
+.t-ok { color: var(--ok-text); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; background: var(--ink-faint); flex: none; }
+.d-critical { background: var(--critical); } .d-high, .d-bad { background: var(--high); }
+.d-medium, .d-warn { background: var(--medium); } .d-low { background: var(--low); }
+.d-info, .d-unknown, .d-none { background: var(--info); } .d-ok { background: var(--ok); }
+
+header.hero { padding: 56px 0 36px; }
+header.hero .kicker { margin-bottom: 18px; }
+.sub { margin: 18px 0 0; color: var(--ink-soft); max-width: 62ch; }
+.sources { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+.notice { margin-top: 14px; font: 0.66rem/1.5 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted); }
+/* the result reads like the site's TL;DR callout: a 4px rule on a wash */
+.result { margin-top: 28px; padding: 18px 22px; border-left: 4px solid var(--ink-faint); background: var(--paper); }
+.result.fail { border-left-color: var(--high); background: var(--high-wash); }
+.result.pass { border-left-color: var(--ok); background: var(--ok-wash); }
+.result.error { border-left-color: var(--medium-line); background: var(--medium-wash); }
+.result .kicker { margin-bottom: 6px; }
+.result.fail .kicker { color: var(--high-text); } .result.pass .kicker { color: var(--ok-text); } .result.error .kicker { color: var(--medium-text); }
+.result .verdict { font: 700 1.35rem/1.2 var(--display); letter-spacing: -0.02em; }
+.result .verdict span { font: 0.75rem/1 var(--mono); letter-spacing: 0.06em; color: var(--ink-muted); margin-left: 10px; }
+.result ul { margin: 10px 0 0; padding-left: 18px; color: var(--ink-soft); }
+.result .small { margin-top: 6px; color: var(--ink-soft); }
+
+section { padding: 44px 0; border-top: 1px solid var(--hair); }
+.head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px 32px; margin-bottom: 24px; flex-wrap: wrap; }
+.head .kicker { margin-bottom: 10px; }
+.head p { margin: 0; max-width: 46ch; color: var(--ink-muted); font-size: 0.9rem; }
+
+/* stat tiles: a hairline grid, square, like the site's feature grids */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--hair); border: 1px solid var(--hair); }
+@media (max-width: 860px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 460px) { .tiles { grid-template-columns: 1fr; } }
+.tile { background: var(--page); padding: 22px 22px 20px; min-height: 172px; display: flex; flex-direction: column; }
+.tile .big { font: 800 3.2rem/1 var(--display); letter-spacing: -0.04em; margin: 16px 0 10px; font-variant-numeric: tabular-nums; }
+.tile .big small { font-size: 0.45em; letter-spacing: -0.01em; color: var(--ink-muted); }
+.tile .word { font: 800 1.7rem/1.05 var(--display); letter-spacing: -0.03em; margin: 18px 0 10px; }
+.tile .small { font-size: 0.85rem; color: var(--ink-soft); }
+.tile .small + .small { margin-top: 4px; }
+.tile .note { font-size: 0.8rem; color: var(--ink-muted); }
+.tile.off .big, .tile.off .word { color: var(--ink-faint); }
+.levels { display: flex; flex-wrap: wrap; gap: 4px 12px; font: 0.72rem/1.6 var(--mono); color: var(--ink-soft); }
+.levels span { display: inline-flex; align-items: center; gap: 6px; }
+.bar { display: flex; gap: 2px; height: 6px; margin-top: auto; padding-top: 16px; box-sizing: content-box; }
+.bar span { display: block; height: 6px; border-radius: 9999px; }
+
+table { width: 100%; border-collapse: collapse; text-align: left; }
+th { font: 500 0.68rem/1.5 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-muted); padding: 12px 16px; border-bottom: 1px solid var(--hair); white-space: nowrap; }
+td { padding: 16px; border-bottom: 1px solid var(--hair); vertical-align: top; }
+.gates td.gate { width: 50%; }
+.gid { font: 0.875rem/1.4 var(--mono); color: var(--signal); }
+.gates .name { font-weight: 600; margin-top: 2px; }
+.gates .outcome { font-size: 0.85rem; color: var(--ink-muted); margin-top: 2px; }
+.gates .why { font-size: 0.78rem; color: var(--ink-muted); margin-top: 8px; max-width: 32ch; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 18px; font: 0.62rem/1.5 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.legend-note { margin-top: 12px; font-size: 0.8rem; color: var(--ink-muted); }
+
+.controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.controls input, .controls select { font: 0.9rem/1.4 var(--body); color: var(--ink); background: var(--page); border: 1px solid var(--hair); border-radius: 0; padding: 10px 14px; }
+.controls input { flex: 1 1 260px; min-width: 0; }
+.controls input::placeholder { color: var(--ink-faint); }
+.controls input:focus, .controls select:focus { outline: none; border-color: var(--signal); }
+.count { font: 0.66rem/1.6 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted); margin-bottom: 10px; }
+.count span { text-transform: none; letter-spacing: 0; display: block; font-family: var(--body); font-size: 0.8rem; margin-top: 2px; }
+/* a finding: the site's finding card, flattened for a long list */
+.finding { position: relative; padding: 20px 0 20px 22px; border-top: 1px solid var(--hair); }
+.finding::before { content: ""; position: absolute; left: 0; top: 20px; bottom: 20px; width: 3px; background: var(--info); }
+.finding.critical::before { background: var(--critical); } .finding.high::before { background: var(--high); }
+.finding.medium::before { background: var(--medium); } .finding.low::before { background: var(--low); }
+.finding .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.finding .where { margin-left: auto; font: 0.75rem/1.4 var(--mono); color: var(--ink-muted); }
+.finding h3 { font: 600 1.15rem/1.3 var(--display); letter-spacing: -0.01em; margin: 10px 0 0; }
+.finding .rid { font: 0.72rem/1.4 var(--mono); color: var(--signal); margin-top: 4px; letter-spacing: 0.04em; }
+.finding .msg { margin: 10px 0 0; color: var(--ink-soft); font-size: 0.93rem; max-width: 92ch; }
+.finding .owasp { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 16px; margin: 12px 0 0; }
+.facts dt { font: 500 0.62rem/1.9 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted); }
+.facts dd { margin: 0; font: 0.8rem/1.6 var(--mono); color: var(--ink-soft); word-break: break-word; }
+.empty { padding: 22px 0; color: var(--ink-muted); border-top: 1px solid var(--hair); }
+
+details { border-top: 1px solid var(--hair); }
+details:last-of-type { border-bottom: 1px solid var(--hair); }
+details > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 12px; padding: 18px 0; font: 600 1.05rem/1.3 var(--display); letter-spacing: -0.01em; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before { content: "+"; font: 400 1rem/1 var(--mono); color: var(--signal); width: 14px; }
+details[open] > summary::before { content: "\2212"; }
+details > summary .badge { margin-left: auto; }
+details .body { padding: 0 0 22px 26px; font-size: 0.93rem; color: var(--ink-soft); }
+details .body p { margin: 0 0 8px; }
+details .body .label { margin: 16px 0 6px; }
+details table th { padding: 10px 12px 10px 0; }
+details table td { padding: 10px 12px 10px 0; font-size: 0.85rem; }
+td.m { font: 0.78rem/1.5 var(--mono); white-space: nowrap; }
+ul.plain { margin: 4px 0 8px; padding-left: 18px; }
+ul.plain li { font: 0.78rem/1.7 var(--mono); color: var(--ink-soft); word-break: break-word; }
+.ledger td { font: 0.78rem/1.5 var(--mono); white-space: nowrap; }
+.events td, .results td.m { font: 0.74rem/1.5 var(--mono); }
+.events td { white-space: nowrap; }
+.events td.excerpt { white-space: normal; word-break: break-word; min-width: 16rem; color: var(--ink-soft); }
+.scroll { overflow-x: auto; }
+.gates .refs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.gates .refs .tag { font-size: 0.6rem; padding: 1px 6px; }
+.results td { vertical-align: top; overflow-wrap: anywhere; }
+td.rules { font: 0.7rem/1.6 var(--mono); color: var(--ink-muted); white-space: normal; overflow-wrap: anywhere; }
+details .body { overflow-x: auto; }
+.gates td .why { overflow-wrap: anywhere; }
+.body .facts { margin: 10px 0 14px; }
+.body .facts dd { word-break: break-all; }
+
+/* ink footer band, as on agentlatch.io */
+footer { background: var(--ink); color: var(--paper); border-top: 1px solid rgba(236, 233, 226, 0.14); }
+footer .wrap { padding-top: 48px; padding-bottom: 48px; }
+footer .wordmark b { color: var(--signal-light); }
+footer .wordmark i { background: var(--signal-light); }
+footer .kicker { color: rgba(236, 233, 226, 0.65); margin: 24px 0 10px; }
+footer p { margin: 0 0 10px; font-size: 0.875rem; color: rgba(236, 233, 226, 0.8); max-width: 78ch; }
+footer p.fine { color: rgba(236, 233, 226, 0.6); }
+footer a { color: var(--signal-light); }
+footer a:hover { color: var(--paper); }
+.nojs { padding: 40px 0; }
+
+@media (max-width: 640px) {
+  .wrap { padding: 0 18px; }
+  .gates td.gate { width: auto; }
+  .gates .why { max-width: none; }
+  .finding .where { margin-left: 0; width: 100%; }
+}
+@media print {
+  .top { position: static; }
+  .controls { display: none; }
+  section { padding: 24px 0; }
+  .finding, .tile, tr { break-inside: avoid; }
+  footer { background: #fff; color: #000; border-top: 1px solid #000; }
+  footer p, footer .kicker { color: #333; }
+}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="wrap">
+    <div class="brand"><svg viewBox="0 0 64 64" aria-hidden="true" fill="none"><path d="M32 6 52 13.5V30c0 13-8 22-20 28C20 52 12 43 12 30V13.5z" stroke="#121211" stroke-width="4.5" stroke-linejoin="round"/><rect x="23.5" y="28" width="17" height="14" rx="2.5" fill="#7C3AED"/><path d="M27 28v-4.5a5 5 0 0 1 10 0V28" stroke="#7C3AED" stroke-width="3.6"/></svg><span class="wordmark"><span>Agent<b>Latch</b></span><i></i></span><span class="version" id="version"></span></div>
+    <span class="badge">Local report</span>
+  </div>
+</div>
+<main class="wrap" id="app">
+  <noscript><p class="nojs">This report needs JavaScript to display its findings. The data is in the page source, in the <code>report-data</code> block.</p></noscript>
+</main>
+<footer>
+  <div class="wrap">
+    <span class="wordmark"><span>Agent<b>Latch</b></span><i></i></span>
+    <div class="kicker">About this report</div>
+    <p id="disclaimer"></p>
+    <p>Findings map to the <a href="https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/" rel="noopener noreferrer">OWASP Top 10 for Agentic Applications</a> for information only. This is not a compliance assessment or a certification.</p>
+    <p class="fine" id="generator"></p>
+  </div>
+</footer>
+<script id="report-data" type="application/json">__AGENTLATCH_REPORT_DATA__</script>
+<script>
+(function () {
+  "use strict";
+  var data;
+  try {
+    data = JSON.parse(document.getElementById("report-data").textContent);
+  } catch (error) {
+    document.getElementById("app").textContent = "The report data could not be read.";
+    return;
+  }
+  var app = document.getElementById("app");
+  var staticReport = data.static || null;
+  var runtimeReport = data.runtime || null;
+  var SEVERITIES = ["critical", "high", "medium", "low", "info", "unknown"];
+  var SEVERITY_LABEL = { critical: "Critical", high: "High", medium: "Medium", low: "Low", info: "Info", unknown: "Unknown" };
+  var STATE_LABEL = {
+    findings: "Findings", no_findings: "No findings", inconclusive: "Inconclusive",
+    no_checks: "No checks", not_run: "Not run", not_installed: "Not installed", disabled: "Disabled"
+  };
+  var EXPLAIN = { inconclusive: 1, not_run: 1, not_installed: 1, disabled: 1 };
+  var AUDIT_LABEL = {
+    intact: "Intact", unanchored: "Unanchored", tampered: "Tampered", deleted: "Deleted",
+    rewritten: "Rewritten", missing: "Missing"
+  };
+  // The site's audit-trail colours: intact green, unanchored amber, broken red, missing grey.
+  var AUDIT_TONE = {
+    intact: "ok", unanchored: "warn", tampered: "bad", deleted: "bad", rewritten: "bad", missing: "none"
+  };
+  function auditTone(verdict) { return verdict.failed ? "bad" : AUDIT_TONE[verdict.status] || "warn"; }
+  function sectionHead(parent, number, kicker, title, note) {
+    var head = add(parent, "div", "head");
+    var left = add(head, "div");
+    var k = add(left, "div", "kicker");
+    add(k, "b", "", number);
+    k.appendChild(document.createTextNode(" / " + kicker));
+    add(left, "h2", "", title);
+    if (note) { add(head, "p", "", note); }
+    return head;
+  }
+
+  // Every value from the report is written with textContent: nothing from the data becomes markup
+  // or a link.
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) { node.className = className; }
+    if (text !== undefined && text !== null) { node.textContent = String(text); }
+    return node;
+  }
+  function add(parent, tag, className, text) {
+    return parent.appendChild(el(tag, className, text));
+  }
+  function list(value) { return Array.isArray(value) ? value : []; }
+  function rank(severity) {
+    var index = SEVERITIES.indexOf(severity);
+    return index < 0 ? SEVERITIES.length : index;
+  }
+  function known(severity) { return SEVERITIES.indexOf(severity) >= 0 ? severity : "unknown"; }
+  function parts(path) { return String(path || "").replace(/[\\/]+$/, "").split(/[\\/]/); }
+  function baseName(path) { var p = parts(path); return p[p.length - 1] || ""; }
+  function parentName(path) { var p = parts(path); return p.length > 1 ? p[p.length - 2] : ""; }
+  function sentence(text) {
+    text = String(text || "");
+    return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+  }
+  function plural(count, word) { return count + " " + word + (count === 1 ? "" : "s"); }
+  function when(iso) {
+    var date = new Date(iso);
+    if (isNaN(date.getTime())) { return String(iso || ""); }
+    return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  }
+
+  // ---------------------------------------------------------------- findings from both reports
+  function staticRule(finding) {
+    var rule = finding.short_id || finding.rule_id || "";
+    var gate = finding.gate && finding.gate.id;
+    return gate && rule.indexOf(gate) !== 0 ? rule + " (" + gate + ")" : rule;
+  }
+  function words(code) { return String(code || "").replace(/_/g, " "); }
+  function owaspText(finding) {
+    return list(finding.owasp_categories).map(function (c) { return c.id + " " + c.name; });
+  }
+  var findings = [];
+  list(staticReport && staticReport.findings).forEach(function (f) {
+    var where = f.path ? f.path + (f.line ? ":" + f.line + (f.column ? ":" + f.column : "") : "") : "";
+    findings.push({
+      side: "static", severity: known(f.severity), title: f.title || f.rule_id, message: f.message,
+      rule: staticRule(f), where: where, evidence: f.evidence, gate: f.gate && f.gate.id,
+      gateName: f.gate && f.gate.name, kind: "finding", owaspTags: owaspText(f),
+      confidence: f.confidence, verdict: f.verdict, fullId: f.rule_id
+    });
+  });
+  list(runtimeReport && runtimeReport.findings).forEach(function (f) {
+    var gate = (f.gate && f.gate.id) || f.recorded_gate || "";
+    findings.push({
+      side: "runtime", severity: known(f.severity), title: sentence(f.title) || f.rule_id,
+      message: f.message, rule: f.rule_id, where: f.location, evidence: f.evidence, gate: gate,
+      gateName: f.gate && f.gate.name, kind: f.kind || "finding", owaspTags: owaspText(f),
+      outcome: f.outcome, entity: f.entity, eventOrder: f.event_order, source: f.source,
+      recordedGate: f.recorded_gate, fingerprint: f.fingerprint, details: f.details || {}
+    });
+  });
+  findings.sort(function (a, b) {
+    return rank(a.severity) - rank(b.severity) || (a.side < b.side ? -1 : a.side > b.side ? 1 : 0) ||
+      String(a.where).localeCompare(String(b.where));
+  });
+
+  // Coverage notes and gate errors are listed, but they are not findings: they say a check could
+  // not finish, so they are counted apart and never added to a finding total.
+  function isFinding(f) { return f.kind === "finding"; }
+  function counts(side) {
+    var result = {};
+    findings.forEach(function (f) {
+      if (f.side === side && isFinding(f)) { result[f.severity] = (result[f.severity] || 0) + 1; }
+    });
+    return result;
+  }
+  function severitySummary(byLevel) {
+    var bits = [];
+    SEVERITIES.forEach(function (s) { if (byLevel[s]) { bits.push(byLevel[s] + " " + s); } });
+    return bits.join(" · ");
+  }
+
+  // ---------------------------------------------------------------- header
+  var targetName = staticReport ? baseName(staticReport.scan_target) :
+    (parentName(runtimeReport && runtimeReport.results_file) || "runtime run");
+  var runName = runtimeReport ? (parentName(runtimeReport.results_file) || baseName(runtimeReport.results_file)) : "";
+  var scope = staticReport && runtimeReport ? "Static scan and runtime monitor" :
+    staticReport ? "Static scan" : "Runtime monitor";
+  document.title = "AgentLatch report · " + targetName;
+  document.getElementById("version").textContent = "v" + ((data.scanner && data.scanner.version) || "");
+
+  var hero = add(app, "header", "hero");
+  add(hero, "div", "label", scope + " · " + when(data.generated_at));
+  var h1 = add(hero, "h1", "", "Security report for ");
+  add(h1, "em", "", targetName);
+  add(hero, "p", "sub",
+    "What AgentLatch's enabled checks found in this agent. Each finding needs a person to review " +
+    "it. A gate with no findings means only that its checks found nothing, not that it is safe.");
+  var sources = add(hero, "div", "sources");
+  if (staticReport) {
+    var coverage = staticReport.scan_coverage;
+    var read = coverage ? " · " + coverage.files_read + " of " + coverage.files_seen + " files read" : "";
+    add(sources, "span", "tag", "Static scan: " + targetName + read);
+  } else {
+    add(sources, "span", "tag off", "Static scan: not part of this run");
+  }
+  if (runtimeReport) {
+    add(sources, "span", "tag", "Runtime: " + (runName ? runName + "/" : "") + baseName(runtimeReport.results_file));
+  } else {
+    add(sources, "span", "tag off", "Runtime: not part of this run");
+  }
+  if (staticReport && staticReport.manifest) {
+    add(sources, "span", "tag", "Manifest: " + baseName(staticReport.manifest));
+  }
+  var deps = staticReport && staticReport.dependency_audit;
+  if (deps) {
+    add(sources, "span", "tag", deps.status === "completed" ?
+      "Dependency audit: " + plural(deps.manifest_count, "requirements file") :
+      "Dependency audit: not run, no requirements*.txt found");
+  } else if (staticReport) {
+    add(sources, "span", "tag off", "Dependency audit: off (--dependencies)");
+  }
+  add(hero, "p", "notice", "Contains security findings for this project. Share with care.");
+
+  var result = data.result;
+  if (result) {
+    var tone = result.exit_code === 0 ? "pass" : result.exit_code === 1 ? "fail" : "error";
+    var box = add(hero, "aside", "result " + tone);
+    add(box, "div", "kicker", "Result");
+    var verdictLine = add(box, "div", "verdict",
+      result.exit_code === 0 ? "Passed" : result.exit_code === 1 ? "Failing" : "Error");
+    add(verdictLine, "span", "", "exit " + result.exit_code + " · --fail-on " + result.fail_on);
+    var reasons = list(result.reasons);
+    if (reasons.length) {
+      var reasonList = add(box, "ul");
+      reasons.forEach(function (r) { add(reasonList, "li", "", r); });
+    } else if (result.exit_code === 0) {
+      add(box, "div", "small muted", result.fail_on === "none" ?
+        "No threshold was set, so findings do not fail the run." :
+        "No finding is at or above the threshold.");
+    }
+  }
+
+  // ---------------------------------------------------------------- summary tiles
+  var summary = add(app, "section");
+  sectionHead(summary, "01", "Summary", "At a glance",
+    "Counts from this one run. Coverage notes and gate errors are counted apart from findings.");
+  var tiles = add(summary, "div", "tiles");
+
+  function countTile(label, report, side, noun) {
+    var tile = add(tiles, "div", "tile" + (report ? "" : " off"));
+    add(tile, "div", "kicker", label);
+    if (!report) {
+      add(tile, "div", "word", "Not run");
+      add(tile, "div", "small", "Not part of this run.");
+      return;
+    }
+    var byLevel = counts(side);
+    var total = findings.filter(function (f) { return f.side === side && isFinding(f); }).length;
+    var notes = findings.filter(function (f) { return f.side === side && f.kind === "coverage"; }).length;
+    var errors = findings.filter(function (f) { return f.side === side && f.kind === "gate_error"; }).length;
+    add(tile, "div", "big", total);
+    if (total) {
+      var levels = add(tile, "div", "levels");
+      SEVERITIES.forEach(function (s) {
+        if (!byLevel[s]) { return; }
+        var item = add(levels, "span");
+        add(item, "i", "dot d-" + s);
+        item.appendChild(document.createTextNode(byLevel[s] + " " + s));
+      });
+    } else {
+      add(tile, "div", "small", "No " + noun + " from the enabled checks.");
+    }
+    var extra = [];
+    if (notes) { extra.push(plural(notes, "coverage note")); }
+    if (errors) { extra.push(plural(errors, "gate error")); }
+    if (extra.length) { add(tile, "div", "small t-medium", "+ " + extra.join(" and ") + ": a check could not finish."); }
+    if (side === "runtime" && runtimeReport.note) { add(tile, "div", "note", runtimeReport.note); }
+    if (total) {
+      var bar = add(tile, "div", "bar");
+      SEVERITIES.forEach(function (s) {
+        if (byLevel[s]) {
+          var part = add(bar, "span", "d-" + s);
+          part.style.flex = String(byLevel[s]);
+          part.title = byLevel[s] + " " + s;
+        }
+      });
+    }
+  }
+  countTile("Static scan findings", staticReport, "static", "findings");
+  countTile("Runtime findings", runtimeReport, "runtime", "findings");
+
+  var verdicts = [];
+  if (runtimeReport && runtimeReport.audit_trail) { verdicts.push(["Trace ledger", runtimeReport.audit_trail]); }
+  var store = runtimeReport && runtimeReport.event_store;
+  if (store && store.verification) { verdicts.push(["Event store", store.verification]); }
+  var auditTile = add(tiles, "div", "tile" + (runtimeReport ? "" : " off"));
+  add(auditTile, "div", "kicker", "Audit trail");
+  if (!runtimeReport) {
+    add(auditTile, "div", "word", "Not run");
+    add(auditTile, "div", "small", "Not part of this run.");
+  } else if (store && !store.sealed) {
+    add(auditTile, "div", "word t-bad", "Unsealed");
+    add(auditTile, "div", "small", "The event store does not seal its rows, so it cannot be checked.");
+  } else if (!verdicts.length) {
+    add(auditTile, "div", "word t-none", "Not checked");
+    add(auditTile, "div", "small", "No ledger was given, so the record was not verified.");
+  } else {
+    var worst = verdicts[0][1];
+    verdicts.forEach(function (v) { if (v[1].failed) { worst = v[1]; } });
+    add(auditTile, "div", "word t-" + auditTone(worst), AUDIT_LABEL[worst.status] || sentence(worst.status));
+    verdicts.forEach(function (v) {
+      add(auditTile, "div", "small", v[0] + ": " + plural(v[1].records || 0, "record") + ", " +
+        (v[1].failed ? "cannot be trusted" : v[1].anchored ? "matches its anchor" : "verifies locally, not anchored"));
+    });
+  }
+
+  var gates = list(data.gates);
+  var flagged = gates.filter(function (g) {
+    return g.static.state === "findings" || g.runtime.state === "findings";
+  }).length;
+  var unsure = gates.filter(function (g) {
+    return g.static.state === "inconclusive" || g.runtime.state === "inconclusive";
+  }).length;
+  var gateTile = add(tiles, "div", "tile");
+  add(gateTile, "div", "kicker", "Gates with findings");
+  var gateBig = add(gateTile, "div", "big", flagged);
+  add(gateBig, "small", "", " / " + gates.length);
+  add(gateTile, "div", "small" + (unsure ? " t-medium" : ""), unsure ? plural(unsure, "gate") + " inconclusive" : "None inconclusive");
+
+  // ---------------------------------------------------------------- gate matrix
+  var gateSection = add(app, "section");
+  sectionHead(gateSection, "02", "Gates and checks", "One row per gate",
+    "A gate is a security outcome. Static rules check it in code; runtime gates check it in recorded traffic.");
+  var table = add(gateSection, "table", "gates");
+  var headRow = add(add(table, "thead"), "tr");
+  add(headRow, "th", "", "Gate and outcome");
+  add(headRow, "th", "", staticReport ? "Static scan" : "Static scan · not run");
+  add(headRow, "th", "", runtimeReport ? "Runtime" : "Runtime · not run");
+  var body = add(table, "tbody");
+  function stateCell(row, side, report) {
+    var cell = add(row, "td");
+    var state = side.state;
+    var text = STATE_LABEL[state] || sentence(state);
+    if (state === "findings" || (side.finding_count && state !== "no_checks")) {
+      text += " · " + side.finding_count;
+    }
+    var pill = add(cell, "span", "badge st-" + state, text);
+    if (side.detail) { pill.title = side.detail; }
+    // A side missing from the whole run is said once, in its column header.
+    if (side.detail && EXPLAIN[state] && report) { add(cell, "div", "why", side.detail); }
+  }
+  gates.forEach(function (gate) {
+    var row = add(body, "tr");
+    var cell = add(row, "td", "gate");
+    add(cell, "div", "gid", gate.id);
+    add(cell, "div", "name", gate.name);
+    if (gate.outcome) { add(cell, "div", "outcome", gate.outcome); }
+    if (gate.plugin) { add(cell, "div", "outcome", "Plugin gate"); }
+    var refs = add(cell, "div", "refs");
+    list(gate.detectors).forEach(function (d) {
+      var tag = add(refs, "span", "tag", d.id);
+      tag.title = d.mode + " check";
+    });
+    var frameworks = list(gate.owasp).concat(list(gate.eu_ai_act).map(function (a) { return "EU AI Act " + a.id + " " + a.name; }));
+    if (frameworks.length) { add(cell, "div", "why", frameworks.join(" · ")); }
+    stateCell(row, gate.static, staticReport);
+    stateCell(row, gate.runtime, runtimeReport);
+  });
+  var legend = add(gateSection, "div", "legend");
+  [["bad", "Findings"], ["ok", "No findings"], ["warn", "Inconclusive"], ["none", "No checks or not run"]].forEach(function (item) {
+    var entry = add(legend, "span");
+    add(entry, "i", "dot d-" + item[0]);
+    entry.appendChild(document.createTextNode(item[1]));
+  });
+  add(gateSection, "p", "legend-note", "Inconclusive means the check could not finish or the trail was not anchored, so it is not a pass. No checks means AgentLatch has no check for this gate on that side.");
+  var ungated = data.ungated || {};
+  if ((ungated.static || 0) + (ungated.runtime || 0)) {
+    add(gateSection, "p", "legend-note", plural((ungated.static || 0) + (ungated.runtime || 0), "finding") + " belong to no gate; they are listed below.");
+  }
+
+  // ---------------------------------------------------------------- findings list
+  var findingSection = add(app, "section");
+  sectionHead(findingSection, "03", "Findings", "What the checks found",
+    "Most severe first. Each needs a person to review it; rule IDs and locations are for the developer who fixes it.");
+  var controls = add(findingSection, "div", "controls");
+  var search = add(controls, "input");
+  search.type = "search";
+  search.placeholder = "Search findings, files and tools";
+  search.setAttribute("aria-label", "Search findings");
+  function select(label, options) {
+    var node = add(controls, "select");
+    node.setAttribute("aria-label", label);
+    options.forEach(function (o) { var opt = add(node, "option", "", o[1]); opt.value = o[0]; });
+    return node;
+  }
+  var sideFilter = null;
+  if (staticReport && runtimeReport) {
+    sideFilter = select("Source", [["", "All sources"], ["static", "Static scan"], ["runtime", "Runtime"]]);
+  }
+  var present = SEVERITIES.filter(function (s) { return findings.some(function (f) { return f.severity === s; }); });
+  var severityFilter = select("Severity", [["", "All severities"]].concat(present.map(function (s) {
+    return [s, SEVERITY_LABEL[s]];
+  })));
+  var gateIds = [];
+  findings.forEach(function (f) { if (f.gate && gateIds.indexOf(f.gate) < 0) { gateIds.push(f.gate); } });
+  gateIds.sort();
+  var gateFilter = select("Gate", [["", "All gates"]].concat(gateIds.map(function (g) { return [g, g]; })));
+  var countLine = add(findingSection, "div", "count");
+  var listNode = add(findingSection, "div");
+
+  function haystack(f) {
+    return [f.title, f.message, f.rule, f.fullId, f.where, f.evidence, f.gate, f.gateName, f.entity]
+      .concat(f.owaspTags).join(" ").toLowerCase();
+  }
+  function draw() {
+    while (listNode.firstChild) { listNode.removeChild(listNode.firstChild); }
+    var query = search.value.trim().toLowerCase();
+    var shown = findings.filter(function (f) {
+      return (!sideFilter || !sideFilter.value || f.side === sideFilter.value) &&
+        (!severityFilter.value || f.severity === severityFilter.value) &&
+        (!gateFilter.value || f.gate === gateFilter.value) &&
+        (!query || haystack(f).indexOf(query) >= 0);
+    });
+    var real = findings.filter(isFinding).length;
+    var other = findings.length - real;
+    var all = plural(real, "finding") + (other ? " and " + plural(other, "note") : "");
+    var tail = [];
+    if (staticReport && staticReport.suppressed_count) {
+      tail.push(plural(staticReport.suppressed_count, "static-scan finding") + " suppressed by ignore rules or inline comments");
+    }
+    [[staticReport, "static-scan"], [runtimeReport, "runtime"]].forEach(function (pair) {
+      var r = pair[0];
+      if (r && r.hidden_below_min_severity) {
+        tail.push(plural(r.hidden_below_min_severity, pair[1] + " finding") + " below --min-severity " + r.min_severity + " not shown");
+      }
+    });
+    countLine.textContent = shown.length === findings.length ? all : "Showing " + shown.length + " of " + all;
+    if (tail.length) { add(countLine, "span", "", tail.join(". ") + "."); }
+    if (!findings.length) {
+      add(listNode, "div", "empty", "No findings from the enabled checks. That does not mean the agent is secure.");
+      return;
+    }
+    if (!shown.length) {
+      add(listNode, "div", "empty", "No findings match these filters.");
+      return;
+    }
+    shown.forEach(function (f) {
+      var item = add(listNode, "article", "finding " + f.severity);
+      var row = add(item, "div", "row");
+      add(row, "span", "badge sev-" + f.severity, SEVERITY_LABEL[f.severity]);
+      add(row, "span", "badge " + f.side, f.side === "static" ? "Static" : "Runtime");
+      if (f.kind === "coverage") { add(row, "span", "badge note", "Coverage note"); }
+      if (f.kind === "gate_error") { add(row, "span", "badge note", "Gate error"); }
+      if (f.where) { add(row, "span", "where", f.where); }
+      add(item, "h3", "", f.title);
+      if (f.rule) { add(item, "div", "rid", f.rule); }
+      if (f.message) { add(item, "p", "msg", f.message); }
+      if (f.owaspTags.length) {
+        var tags = add(item, "div", "owasp");
+        f.owaspTags.forEach(function (t) { add(tags, "span", "tag", t); });
+      }
+      var facts = add(item, "dl", "facts");
+      function fact(label, value) {
+        if (value === undefined || value === null || value === "") { return; }
+        add(facts, "dt", "", label);
+        add(facts, "dd", "", value);
+      }
+      fact("Gate", [f.gate, f.gateName].filter(Boolean).join(" "));
+      if (f.side === "static") {
+        fact("Confidence", f.confidence && f.verdict ? f.confidence + " · verdict: " + String(f.verdict).replace(/_/g, " ") : f.confidence);
+        fact("Evidence", f.evidence);
+        fact("Rule ID", f.fullId);
+      } else {
+        fact("Outcome", f.outcome);
+        fact("Evidence", f.evidence);
+        fact("Tool", f.entity);
+        fact("Event", f.eventOrder ? "#" + f.eventOrder : "");
+        if (f.source && f.source !== f.where) { fact("Source", f.source); }
+        if (f.recordedGate && f.recordedGate !== f.gate) { fact("Recorded by", f.recordedGate); }
+        Object.keys(f.details).forEach(function (key) { fact(sentence(words(key)), f.details[key]); });
+        fact("Fingerprint", f.fingerprint);
+      }
+    });
+  }
+  [search, sideFilter, severityFilter, gateFilter].forEach(function (node) {
+    if (node) { node.addEventListener("input", draw); node.addEventListener("change", draw); }
+  });
+  draw();
+
+  // ---------------------------------------------------------------- supporting detail
+  var detailSection = add(app, "section");
+  sectionHead(detailSection, "04", "Details", "What was checked, and what was not",
+    "Coverage, the audit trail record by record, and the OWASP mapping.");
+
+  function details(title, note, open, tone) {
+    var box = add(detailSection, "details");
+    if (open) { box.open = true; }
+    var summaryNode = add(box, "summary", "", title);
+    if (note) { add(summaryNode, "span", "badge" + (tone ? " " + tone : ""), note); }
+    return add(box, "div", "body");
+  }
+  function factList(parent, pairs) {
+    var dl = add(parent, "dl", "facts");
+    pairs.forEach(function (pair) {
+      if (pair[1] === undefined || pair[1] === null || pair[1] === "") { return; }
+      add(dl, "dt", "", pair[0]);
+      add(dl, "dd", "", String(pair[1]));
+    });
+    return dl;
+  }
+  function pathList(parent, title, entries, total) {
+    if (!entries.length) { return; }
+    add(parent, "div", "label", title);
+    var ul = add(parent, "ul", "plain");
+    entries.forEach(function (p) { add(ul, "li", "", p); });
+    if (total > entries.length) { add(parent, "div", "muted", (total - entries.length) + " more not listed."); }
+  }
+  var skipMeaning = (data.notes && data.notes.skip_reasons) || {};
+
+  var runInfo = details("Run information", scope);
+  factList(runInfo, [
+    ["Generated", data.generated_at],
+    ["Scanner", (data.scanner && data.scanner.name) + " " + (data.scanner && data.scanner.version)],
+    ["Report format", data.report_schema],
+    ["Threshold", result ? "--fail-on " + result.fail_on + " · exit " + result.exit_code : ""],
+    ["Static target", staticReport && staticReport.scan_target],
+    ["Static format", staticReport && staticReport.report_schema],
+    ["Agent manifest", staticReport ? staticReport.manifest || "none given" : ""],
+    ["Suppressed", staticReport ? plural(staticReport.suppressed_count || 0, "finding") + " (ignore rules, inline comments)" : ""],
+    ["Static min severity", staticReport && staticReport.min_severity ?
+      staticReport.min_severity + " · " + plural(staticReport.hidden_below_min_severity || 0, "finding") + " hidden" : ""],
+    ["Runtime results", runtimeReport && runtimeReport.results_file],
+    ["Run ID", runtimeReport && runtimeReport.events && runtimeReport.events.run_id],
+    ["Runtime format", runtimeReport && runtimeReport.report_schema],
+    ["Runtime mode", runtimeReport ? (runtimeReport.monitor_only ? "Monitor only: findings are reported, nothing was blocked" : "Enforcing") : ""],
+    ["Runtime min severity", runtimeReport && runtimeReport.min_severity ?
+      runtimeReport.min_severity + " · " + plural(runtimeReport.hidden_below_min_severity || 0, "finding") + " hidden" : ""],
+    ["Event store", store ? store.path || "given" : ""]
+  ]);
+
+  if (staticReport && staticReport.scan_coverage) {
+    var c = staticReport.scan_coverage;
+    var files = details("Files scanned", c.files_read + " of " + c.files_seen + " read" + (c.complete ? "" : " · gaps"), false, c.complete ? "st-no_findings" : "st-inconclusive");
+    add(files, "p", "", c.files_read + " of " + c.files_seen + " files read: " + c.python_files + " Python, " +
+      c.yaml_files + " YAML, " + c.prompt_files + " prompt files.");
+    var dirs = c.unreadable_directories || {};
+    if (dirs.count) {
+      add(files, "p", "t-medium", plural(dirs.count, "folder") + " could not be listed (permission or I/O error), so nothing below them was read.");
+      pathList(files, "Folders not scanned", list(dirs.paths), dirs.count);
+    }
+    var skipped = c.skipped || {};
+    Object.keys(skipped).forEach(function (reason) {
+      if (!skipped[reason]) { return; }
+      add(files, "p", "", "Not read: " + skipped[reason] + " " + words(reason) +
+        (skipMeaning[reason] ? " (" + skipMeaning[reason] + ")" : "") + ".");
+    });
+    pathList(files, "Files not read", list(c.skipped_paths).map(function (s) { return s.path + " (" + words(s.reason) + ")"; }), list(c.skipped_paths).length);
+    var py = c.python_unparsed || {};
+    if (py.count) {
+      add(files, "p", "t-medium", plural(py.count, "Python file") + " could not be parsed, so the code rules did not run on them.");
+      pathList(files, "Python files not analysed", list(py.paths), py.count);
+    }
+    var ym = c.yaml_unparsed || {};
+    if (ym.count) {
+      add(files, "p", "t-medium", plural(ym.count, "YAML file") + " could not be parsed, so the prompt rules did not run on them.");
+      pathList(files, "YAML files not analysed", list(ym.paths), ym.count);
+    }
+    var envs = c.installed_environments_skipped || {};
+    if (envs.count) {
+      add(files, "p", "", "Skipped by design: " + plural(envs.count, "installed environment folder") +
+        " (for example a virtualenv, or node_modules with a package-manager marker).");
+      pathList(files, "Environments skipped", list(envs.paths), envs.count);
+    }
+    if (c.size_limit_bytes) {
+      var limit = c.size_limit_bytes >= 1000000 ? (c.size_limit_bytes / 1000000) + " MB" : Math.round(c.size_limit_bytes / 1000) + " KB";
+      add(files, "p", "muted", "Files larger than " + limit + " are not read.");
+    }
+    if (!c.complete) {
+      add(files, "p", "t-medium", "Some files were not analysed, so a clean result does not cover them.");
+    }
+  }
+
+  if (deps) {
+    var depBox = details("Dependency audit", deps.status === "completed" ? "completed" : "not run", false, deps.status === "completed" ? "" : "st-not_run");
+    add(depBox, "p", "", deps.status === "completed" ?
+      "Completed on " + plural(deps.manifest_count, "requirements file") + ". Any advisory found is listed with the findings (DEP001)." :
+      "Not run: no supported requirements*.txt file was found.");
+    if (deps.note) { add(depBox, "p", "muted", deps.note); }
+  }
+
+  if (runtimeReport) {
+    var cov = runtimeReport.gate_coverage;
+    var covGates = list(cov && cov.gates);
+    var ran = covGates.filter(function (g) { return g.state === "ran"; }).length;
+    var gatesBox = details("Runtime gates that ran", cov ? ran + " of " + covGates.length + " ran" : "not recorded", false, cov && ran === covGates.length ? "st-no_findings" : "st-inconclusive");
+    add(gatesBox, "p", "muted", "Results file: " + (runName ? runName + "/" : "") + baseName(runtimeReport.results_file));
+    list(runtimeReport.gate_coverage_summary).forEach(function (line) { add(gatesBox, "p", "", sentence(line.trim())); });
+    if (cov) {
+      factList(gatesBox, [
+        ["Gates", cov.ran + " of " + cov.total + " ran" + (cov.ran_with_errors ? ", " + cov.ran_with_errors + " with errors" : "")],
+        ["Plugin gates", cov.plugin_gates],
+        ["Gate API", cov.gate_api],
+        ["Coverage file", cov.schema]
+      ]);
+    }
+    if (!cov) {
+      add(gatesBox, "p", "t-medium", runtimeReport.gate_coverage_problem ?
+        "Gate coverage could not be read: " + runtimeReport.gate_coverage_problem :
+        "This run was imported before gate coverage was recorded, so it cannot show which gates ran.");
+    } else {
+      var t = add(gatesBox, "table");
+      var hr = add(t, "tr");
+      ["Gate", "State", "Events checked", "Errors", "Source", "Detail"].forEach(function (h) { add(hr, "th", "", h); });
+      covGates.forEach(function (g) {
+        var r = add(t, "tr");
+        add(r, "td", "m gid", g.gate_id);
+        add(r, "td", g.state === "ran" && !g.errors ? "t-ok" : "t-medium", sentence(words(g.state)));
+        add(r, "td", "m", g.events === undefined ? "" : g.events);
+        add(r, "td", "m" + (g.errors ? " t-bad" : ""), g.errors === undefined ? "" : g.errors);
+        add(r, "td", "muted", [g.source, g.package && g.package + (g.version ? " " + g.version : ""),
+          g.entry_point, g.gate_api !== undefined && g.gate_api !== null ? "API " + g.gate_api : ""].filter(Boolean).join(" · "));
+        add(r, "td", "muted", [g.name, g.detail].filter(Boolean).join(" · "));
+      });
+    }
+
+    var records = runtimeReport.ledger_records;
+    var auditBadge = { ok: "st-no_findings", warn: "st-inconclusive", bad: "st-findings", none: "st-not_run" };
+    var audit = details("Audit trail", verdicts.length ? (AUDIT_LABEL[verdicts[0][1].status] || "") : "not checked", verdicts.length > 0,
+      verdicts.length ? auditBadge[auditTone(verdicts[0][1])] : "st-not_run");
+    if (!verdicts.length && !(store && !store.sealed)) {
+      add(audit, "p", "", "No ledger or event store was given, so the record of this run was not verified.");
+    }
+    verdicts.forEach(function (v, index) {
+      var verdict = v[1];
+      add(audit, "div", "label", v[0] + (verdict.ledger ? " · " + baseName(verdict.ledger) : ""));
+      add(audit, "p", "t-" + auditTone(verdict), verdict.headline || "");
+      var facts = plural(verdict.records || 0, "record") + ", head #" + verdict.head_seq;
+      facts += verdict.anchored ? ", anchored at #" + verdict.anchor_seq + " on " + verdict.anchor_time : ", not anchored";
+      facts += verdict.trace_checked ? ", trace compared" : "";
+      add(audit, "p", "muted", facts);
+      factList(audit, [
+        ["Ledger", verdict.ledger],
+        ["Status", verdict.status + (verdict.failed ? " (failed)" : "")],
+        ["Head", verdict.head_seq !== undefined && verdict.head_seq !== null ? "#" + verdict.head_seq + " " + (verdict.head_digest || "") : ""],
+        ["Anchor", verdict.anchored ? "#" + verdict.anchor_seq + " " + (verdict.anchor_digest || "") + " · " + (verdict.anchor_time || "") : "none"],
+        ["Trace compared", verdict.trace_checked ? "yes" : "no"]
+      ]);
+      var issues = list(verdict.issues);
+      if (issues.length) {
+        var ul = add(audit, "ul", "plain");
+        issues.slice(0, 50).forEach(function (i) { add(ul, "li", "", "#" + i.seq + " " + i.kind + ": " + i.detail); });
+        if (issues.length > 50) { add(audit, "p", "muted", (issues.length - 50) + " more issues not listed."); }
+      }
+      // The per-record table belongs to the trace ledger, the first verdict.
+      if (index === 0 && records && list(records.rows).length) {
+        var lt = add(audit, "table", "ledger");
+        var lh = add(lt, "tr");
+        ["#", "Time", "Method", "Stage", "Digest", "State"].forEach(function (h) { add(lh, "th", "", h); });
+        list(records.rows).forEach(function (row) {
+          var r = add(lt, "tr");
+          add(r, "td", "", row.seq);
+          add(r, "td", "", row.time);
+          add(r, "td", "", row.method);
+          add(r, "td", "", row.stage);
+          var digest = add(r, "td", "", String(row.digest || "").slice(0, 12));
+          digest.title = row.digest || "";
+          add(r, "td", row.state === "ok" ? "t-ok" : "t-bad", row.state);
+        });
+        if (records.not_shown) {
+          add(audit, "p", "muted", plural(records.not_shown, "intact record") + " not shown (--ledger-rows 0 shows all).");
+        }
+      }
+    });
+    if (store && store.path) { add(audit, "p", "muted", "Event store: " + store.path); }
+    if (store && !store.sealed) {
+      add(audit, "div", "label", "Event store");
+      add(audit, "p", "t-bad", "Event store unsealed: its record cannot be checked.");
+      if (store.unsealed_reason) { add(audit, "p", "", store.unsealed_reason); }
+    }
+  }
+
+  if (runtimeReport) {
+    var other = runtimeReport.other_results || { total: 0, rows: [] };
+    var otherRows = list(other.rows);
+    var otherBox = details("Other gate results", plural(other.total || 0, "result"));
+    add(otherBox, "p", "", "Everything the gates wrote that is not a finding: passes, per-scan summaries and " +
+      "findings the operator policy suppressed. Listed so the whole run can be reviewed.");
+    if (otherRows.length) {
+      var reasonLabel = { pass: "Pass", summary: "Summary", suppressed: "Suppressed", not_a_finding: "Not a finding" };
+      var ort = add(otherBox, "table", "results");
+      var orh = add(ort, "tr");
+      ["Event", "Rule", "Result", "Tool", "Detail"].forEach(function (h) { add(orh, "th", "", h); });
+      otherRows.forEach(function (row) {
+        var r = add(ort, "tr");
+        add(r, "td", "m", row.event_order ? "#" + row.event_order : "");
+        add(r, "td", "m gid", row.rule_id);
+        add(r, "td", "m", (reasonLabel[row.reason] || words(row.reason)) + (row.outcome ? " · " + row.outcome : ""));
+        add(r, "td", "m", row.entity || "");
+        var cell = add(r, "td");
+        if (row.title) { add(cell, "strong", "", sentence(row.title)); }
+        if (row.message) { add(cell, "div", "", row.message); }
+        var bits = [];
+        if (row.evidence) { bits.push("Evidence: " + row.evidence); }
+        Object.keys(row.details || {}).forEach(function (key) { bits.push(sentence(words(key)) + ": " + row.details[key]); });
+        if (list(row.owasp_categories).length) {
+          bits.push("OWASP: " + list(row.owasp_categories).map(function (c) { return c.id + " " + c.name; }).join("; "));
+        }
+        if (row.fingerprint) { bits.push("Fingerprint: " + row.fingerprint); }
+        if (bits.length) { add(cell, "div", "muted small", bits.join(" · ")); }
+      });
+      if (other.total > otherRows.length) {
+        add(otherBox, "p", "muted", (other.total - otherRows.length) + " more not listed; see gate-results.csv.");
+      }
+    }
+
+    var events = runtimeReport.events;
+    var eventBox = details("Recorded traffic", events ? plural(events.total, "event") : "not found",
+      false, events ? "" : "st-not_run");
+    if (!events) {
+      add(eventBox, "p", "", "No events.csv was found beside the results file, so the traffic is not listed.");
+    } else {
+      add(eventBox, "p", "", "Every MCP message the proxy recorded, in order. Excerpts were masked when they " +
+        "were recorded; secret values are never shown.");
+      var et = add(add(eventBox, "div", "scroll"), "table", "events");
+      var eh = add(et, "tr");
+      ["#", "Time", "Server", "Method", "Stage", "Tool", "Outcome", "ms", "Bytes", "Excerpt"].forEach(function (h) { add(eh, "th", "", h); });
+      list(events.rows).forEach(function (row) {
+        var r = add(et, "tr");
+        add(r, "td", "", row.order);
+        add(r, "td", "", row.timestamp);
+        add(r, "td", "", row.server);
+        add(r, "td", "", row.method);
+        add(r, "td", "", row.stage);
+        add(r, "td", "", row.name);
+        add(r, "td", row.outcome && row.outcome !== "ok" ? "t-bad" : "", row.outcome);
+        add(r, "td", "", row.duration_ms);
+        add(r, "td", "", row.output_bytes);
+        var ex = add(r, "td", "excerpt", row.excerpt);
+        ex.title = "request " + (row.request_id || "-") + " · session " + (row.session_id || "-") +
+          " · payload " + (row.has_payload || "-");
+      });
+      if (events.total > list(events.rows).length) {
+        add(eventBox, "p", "muted", (events.total - list(events.rows).length) + " more events not listed; see events.csv.");
+      }
+    }
+  }
+
+  // OWASP mapping: names come from the reports, never from this page.
+  var names = {};
+  var order = [];
+  var checks = {};
+  var rulesOf = {};
+  list(staticReport && staticReport.owasp_agentic && staticReport.owasp_agentic.categories).forEach(function (c) {
+    names[c.id] = c.name; order.push(c.id); checks[c.id] = c.has_checks; rulesOf[c.id] = list(c.rules);
+  });
+  list(runtimeReport && runtimeReport.findings).forEach(function (f) {
+    list(f.owasp_categories).forEach(function (c) {
+      if (!names[c.id]) { names[c.id] = c.name; order.push(c.id); }
+    });
+  });
+  if (order.length) {
+    function tallyOf(items) {
+      var result = {};
+      items.forEach(function (f) { list(f.owasp).forEach(function (id) { result[id] = (result[id] || 0) + 1; }); });
+      return result;
+    }
+    var staticTally = tallyOf(list(staticReport && staticReport.findings));
+    var runtimeTally = tallyOf(list(runtimeReport && runtimeReport.findings).filter(function (f) { return (f.kind || "finding") === "finding"; }));
+    var owasp = details("OWASP Agentic Top 10 mapping", "informational");
+    var ot = add(owasp, "table");
+    var oh = add(ot, "tr");
+    var heads = ["ID", "Category"];
+    if (staticReport) { heads.push("Static rules"); heads.push("Static scan"); }
+    if (runtimeReport) { heads.push("Runtime"); }
+    heads.forEach(function (h) { add(oh, "th", "", h); });
+    order.sort().forEach(function (id) {
+      var r = add(ot, "tr");
+      add(r, "td", "m gid", id);
+      add(r, "td", "", names[id]);
+      if (staticReport) { add(r, "td", "rules", (rulesOf[id] || []).join(", ") || "—"); }
+      if (staticReport) {
+        add(r, "td", "", staticTally[id] ? plural(staticTally[id], "finding") :
+          checks[id] === false ? "No checks yet" : "No findings from enabled checks");
+      }
+      if (runtimeReport) { add(r, "td", "", runtimeTally[id] ? plural(runtimeTally[id], "finding") : "None"); }
+    });
+    if (!staticReport) {
+      add(owasp, "p", "muted", "Only categories that runtime findings name are listed; run the static scan for the full list.");
+    }
+    var oa = staticReport && staticReport.owasp_agentic;
+    if (oa && oa.note) { add(owasp, "p", "muted", oa.note); }
+    if (oa && oa.url) { add(owasp, "p", "muted", "Source: " + (oa.title || "OWASP Top 10 for Agentic Applications") + ", " + oa.url); }
+  }
+
+  // ---------------------------------------------------------------- footer
+  var disclaimers = [data.disclaimer];
+  if (staticReport) { disclaimers.push("Static scan: " + (staticReport.disclaimer || "") + " Findings require human review."); }
+  if (runtimeReport) { disclaimers.push("Runtime: " + (runtimeReport.disclaimer || "")); }
+  document.getElementById("disclaimer").textContent = disclaimers.filter(Boolean).join(" ");
+  document.getElementById("generator").textContent = "Generated on this machine by AgentLatch " +
+    ((data.scanner && data.scanner.version) || "") + " on " + when(data.generated_at) +
+    ". Nothing in this report was uploaded.";
+
+  // Closed sections do not print, so open them for printing.
+  window.addEventListener("beforeprint", function () {
+    Array.prototype.forEach.call(document.querySelectorAll("details"), function (d) { d.open = true; });
+  });
+}());
+</script>
+</body>
+</html>
