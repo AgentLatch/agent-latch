@@ -31,7 +31,7 @@ Installing the core never installs, downloads or asks for a paid package.
 These are design rules, described in full in [connector-licensing.md](connector-licensing.md):
 
 - It needs a license file, which is checked on your machine. Nothing is sent to AgentLatch, and nothing is counted.
-- A missing or expired license stops that package only. The scanner, the proxy and your agent carry on.
+- A missing or expired license never touches the scanner, the proxy or your agent. If you name a connector whose license cannot be used, `import-logs` stops at the start with exit `2` and says why. Leave that connector out of the command and everything else runs as before. A license that runs out later stops only that connector.
 - Your data is never deleted or locked.
 - It sends events only to the destination you configure, and only when you name it in a command.
 
