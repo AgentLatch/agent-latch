@@ -29,6 +29,7 @@ Key facts:
 - [Container images](https://github.com/AgentLatch/agent-latch/blob/main/docs/docker.md): scanner and runtime images, `docker run -i` for MCP apps, limits, verifying an image; then [setup](https://github.com/AgentLatch/agent-latch/blob/main/docs/docker-setup.md)
 - [Runtime proxy (preview)](https://github.com/AgentLatch/agent-latch/blob/main/docs/runtime.md): install, connecting an MCP client, what is recorded, limits
 - [Gate plugins](https://github.com/AgentLatch/agent-latch/blob/main/docs/gate-plugins.md): installing runtime gates from another package, the contract, trust model, gate coverage, the example plugin
+- [Free core and paid packages](https://github.com/AgentLatch/agent-latch/blob/main/docs/plans.md): the core is MIT and free for any use; add-on packages are planned as paid and not on sale yet; support and upgrade expectations
 
 ## Examples
 
