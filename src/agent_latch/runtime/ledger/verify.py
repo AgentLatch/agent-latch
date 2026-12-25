@@ -14,7 +14,7 @@ Nothing here writes to the ledger, and nothing here uses the network.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from agent_latch.runtime.ledger.anchor import AnchorError, FileAnchor
@@ -104,6 +104,9 @@ class Verification:
     anchor_time: str | None
     ledger: str
     trace_checked: bool
+    # The blocks this verdict is about, so a table built from it never shows a block that was
+    # appended after the check. Empty for an event store and for a ledger that could not be read.
+    sealed: tuple[Block, ...] = field(default=(), repr=False, compare=False)
 
     @property
     def ok(self) -> bool:
@@ -364,6 +367,7 @@ def verify_ledger(
         anchor_time=anchor_time,
         ledger=ledger_path.name,
         trace_checked=trace_checked,
+        sealed=tuple(blocks),
     )
 
 

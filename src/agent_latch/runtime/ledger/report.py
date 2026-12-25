@@ -7,7 +7,6 @@ shows its issues next to the blocks they belong to.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from rich.console import Console
@@ -16,7 +15,6 @@ from rich.text import Text
 
 from agent_latch.catalog import gate_entry
 from agent_latch.owasp import category_entries
-from agent_latch.runtime.ledger.chain import LedgerError, iter_blocks
 from agent_latch.runtime.ledger.verify import (
     STATUS_MISSING,
     STATUS_UNANCHORED,
@@ -61,12 +59,10 @@ def _state_for(kinds: set[str]) -> str:
     return STATE_OK
 
 
-def ledger_rows(ledger: Path, verification: Verification) -> list[LedgerRow]:
-    """One row per sealed block, plus one per gap the verifier named, in sequence order."""
-    try:
-        blocks = list(iter_blocks(ledger))
-    except (LedgerError, OSError):
-        return []
+def ledger_rows(verification: Verification) -> list[LedgerRow]:
+    """One row per block the verifier checked, plus one per gap it named, in sequence order. The
+    file is not read again: the proxy may have appended blocks nothing has verified yet."""
+    blocks = verification.sealed
     kinds_by_seq: dict[int, set[str]] = {}
     for issue in verification.issues:
         if issue.seq > 0:

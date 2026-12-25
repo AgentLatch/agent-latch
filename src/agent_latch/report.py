@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import re
+import sys
+import tempfile
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from agent_latch import __version__
@@ -32,6 +38,100 @@ _SARIF_LEVEL = {
     "info": "note",
     "unknown": "warning",
 }
+
+
+SEVERITY_ORDER = _SEVERITY_ORDER
+
+
+def write_report_file(text: str, output: Path, report_format: str, count: int | None = None) -> bool:
+    """Write a report to ``output`` and say so on stderr; False (after saying why) on failure."""
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text + "\n", encoding="utf-8")
+    except OSError as error:
+        print(
+            f"Error: could not write the {report_format} report to {output}: {error}",
+            file=sys.stderr,
+        )
+        return False
+    counted = f" with {count} finding(s)" if count is not None else ""
+    print(f"Wrote {report_format} report{counted} to {output}", file=sys.stderr)
+    return True
+
+
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def escape_surrogates(text: str) -> str:
+    """JSON text that can be encoded as UTF-8. A file name that is not valid UTF-8 reaches Python
+    as lone surrogates, which are written as their JSON escape; other text is unchanged."""
+    return _SURROGATE.sub(lambda match: f"\\u{ord(match.group()):04x}", text)
+
+
+def write_private(text: str, path: Path) -> None:
+    """Write ``text`` to ``path`` as UTF-8 with mode 0600, all or nothing.
+
+    It goes to a temporary file in the same folder that is then renamed over ``path``, so a reader
+    never sees half a file and a link planted at ``path`` is replaced, never followed. A device or
+    pipe such as ``/dev/stdout`` cannot be replaced, so it is written to directly."""
+    data = text.encode("utf-8")  # before anything is opened, so a failure leaves no file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and not path.is_file() and not path.is_dir():
+        path.write_bytes(data)
+        return
+    handle, temporary = tempfile.mkstemp(prefix=".agent-latch-", suffix=path.suffix, dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def write_private_report(
+    text: str, output: Path, report_format: str, count: int | None = None
+) -> bool:
+    """``write_report_file`` for a report that holds runtime data: private and atomic."""
+    try:
+        write_private(text + "\n", output)
+    except OSError as error:
+        print(
+            f"Error: could not write the {report_format} report to {output}: {error}",
+            file=sys.stderr,
+        )
+        return False
+    counted = f" with {count} finding(s)" if count is not None else ""
+    print(f"Wrote {report_format} report{counted} to {output}", file=sys.stderr)
+    return True
+
+
+def write_stdout(text: str, report_format: str) -> bool:
+    """Write a report to stdout as UTF-8 bytes, whatever the console code page is (cp1252 on
+    Windows); False (after saying why on stderr) when stdout cannot take it."""
+    try:
+        sys.stdout.flush()
+        buffer = getattr(sys.stdout, "buffer", None)
+        if buffer is None:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+        else:
+            buffer.write(text.encode("utf-8"))
+            buffer.flush()
+    except OSError as error:
+        print(
+            f"Error: could not write the {report_format} report to stdout: {error}",
+            file=sys.stderr,
+        )
+        # What is still buffered would fail again, with a traceback, when Python exits.
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, sys.stdout.fileno())
+            os.close(null)
+        return False
+    return True
 
 
 def severity_sort_key(finding: Finding) -> tuple[int, str, int]:
@@ -74,7 +174,26 @@ def json_report(
     hidden: int = 0,
     scan_coverage: ScanCoverage | None = None,
 ) -> str:
-    payload = {
+    payload = report_dict(
+        findings, scanned_path, dependency_manifests, manifest, suppressed, min_severity, hidden,
+        scan_coverage,
+    )
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def report_dict(
+    findings: list[Finding],
+    scanned_path: str,
+    dependency_manifests: int | None = None,
+    manifest: str | None = None,
+    suppressed: int = 0,
+    min_severity: str | None = None,
+    hidden: int = 0,
+    scan_coverage: ScanCoverage | None = None,
+) -> dict[str, Any]:
+    """The static report (``agentlatch.report/1``) as a dict: ``json_report`` and the combined
+    assessment both use it."""
+    return {
         "report_schema": REPORT_SCHEMA,
         "scanner": {"name": "AgentLatch", "version": __version__},
         "scan_target": scanned_path,
@@ -102,7 +221,6 @@ def json_report(
         },
         "disclaimer": "Selected static checks only; this is not a certification or proof that the project is secure.",
     }
-    return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
 def sarif_report(

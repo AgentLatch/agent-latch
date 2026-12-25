@@ -358,14 +358,19 @@ def test_no_secret_value_appears_in_any_gate_output_file_or_report(
     sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
     rule_ids = {r["ruleId"] for r in sarif["runs"][0]["results"]}
     assert {"ALR10-R01", "ALR10-R02"} <= {i.removeprefix("AGENTLATCH-") for i in rule_ids}
-    # The runtime report has no JSON form: it is refused rather than written without the check.
-    assert cli_main([str(tmp_path), "--runtime-result", str(results_csv), "--format", "json"]) == 2
+    json_path = tmp_path / "runtime.json"
+    assert cli_main([str(tmp_path), "--runtime-result", str(results_csv), "--format", "json",
+                     "--output", str(json_path), "--fail-on", "none"]) == 0
+    report = json.loads(json_path.read_text(encoding="utf-8"))
+    assert {"ALR10-R01", "ALR10-R02"} <= {f["rule_id"] for f in report["findings"]}
+    captured_json = capsys.readouterr()
 
     canary = CANARY.encode("utf-8")
     for path in (trace_path, payloads_path, events_csv, results_csv, normalized, database,
-                 sarif_path):
+                 sarif_path, json_path):
         assert canary not in path.read_bytes(), f"the planted token leaked into {path.name}"
     assert CANARY not in captured.out and CANARY not in captured.err
+    assert CANARY not in captured_json.out and CANARY not in captured_json.err
 
 
 # --- operator policy through the importer and CLI --------------------------------------------
