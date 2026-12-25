@@ -39,6 +39,7 @@ RULE_CATEGORIES: dict[str, tuple[str, ...]] = {
     "ALR03-S01": ("ASI03", "ASI07"),
     "ALR06-S01": ("ASI05",),
     "ALR06-S02": ("ASI05", "ASI02"),
+    "ALR07-S01": ("ASI02", "ASI05"),
     "ALR08-S01": ("ASI08",),
     "ALR08-S02": ("ASI08",),
     "ALR11-S01": ("ASI04",),
