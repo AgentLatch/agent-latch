@@ -41,7 +41,7 @@ AgentLatch is often run on agents someone else wrote, so nothing inside the scan
 | ASI01 | Agent Goal Hijack | `ALR01`, `ALR04`, `ALR05` | `AG003`, `PRM001`, `PRM002`, `ALR01-S01`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR05-R01`, `ALR05-R02`, `ALR05-R03` |
 | ASI02 | Tool Misuse and Exploitation | `ALR02`, `ALR03`, `ALR04`, `ALR06`, `ALR07`, `ALR09`, `ALR12`, `ALR17` | `PY001`, `PY002`, `PY003`, `AG001`, `AG002`, `AG004`, `AG005`, `AG006`, `MAN001`, `MAN002`, `MAN003`, `ALR02-001`, `ALR02-002`, `ALR02-003`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR06-S02`, `ALR07-S01`, `ALR12-S01`, `ALR17-S01`, `ALR17-S02`, `ALR17-R01`, `ALR17-R02` |
 | ASI03 | Identity and Privilege Abuse | `ALR03`, `ALR07`, `ALR09`, `ALR10`, `ALR17` | `AG001`, `AG004`, `AG005`, `SEC001`, `MAN001`, `MAN002`, `MAN003`, `ALR03-S01`, `ALR10-S01`, `ALR10-S02`, `ALR10-R01`, `ALR10-R02`, `ALR17-S01`, `ALR17-S02`, `ALR17-R01`, `ALR17-R02` |
-| ASI04 | Agentic Supply Chain Vulnerabilities | `ALR02`, `ALR03`, `ALR04`, `ALR10`, `ALR11` | `SEC001`, `DEP001`, `ALR02-001`, `ALR02-002`, `ALR02-003`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR10-S01`, `ALR10-S02`, `ALR11-S01` |
+| ASI04 | Agentic Supply Chain Vulnerabilities | `ALR02`, `ALR03`, `ALR04`, `ALR10`, `ALR11` | `SEC001`, `DEP001`, `ALR02-001`, `ALR02-002`, `ALR02-003`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR10-S01`, `ALR10-S02`, `ALR11-S01`, `ALR11-S02` |
 | ASI05 | Unexpected Code Execution (RCE) | `ALR06`, `ALR07`, `ALR09` | `PY001`, `PY002`, `AG002`, `AG004`, `AG005`, `AG006`, `MAN001`, `ALR06-S01`, `ALR06-S02`, `ALR07-S01` |
 | ASI06 | Memory & Context Poisoning | `ALR13` | `ALR13-S01`, `ALR13-S02` (partial) |
 | ASI07 | Insecure Inter-Agent Communication | `ALR03`, `ALR12` | `ALR03-S01`, `ALR12-S01` (partial) |
@@ -76,6 +76,7 @@ src/agent_latch/
   endpoints.py    # ALR12-S01 plaintext endpoints, ALR03-S01 server bound to all interfaces (ASI07)
   resilience.py   # ALR08-S01 missing timeout, ALR08-S02 unbounded retry (ASI08)
   rogue.py        # ALR14: self-modification, persistence, runtime installs (ASI10)
+  skills.py       # skill and agent instruction files: PRM001, ALR01-S01, ALR11-S02
   sandbox.py      # ALR06 unsafe deserialization and unsandboxed code, ALR11-S01 trust_remote_code
   scope.py        # ALR17-S01 model-chosen URL (SSRF) and ALR17-S02 model-chosen path (traversal) in model-exposed tools; reuses agent_code's tool detection
   scan_coverage.py # ScanCoverage: files read, skipped (by reason) and not parsed; shown in every report, never changes findings or exit codes
@@ -275,6 +276,7 @@ Exit codes are `0` for passed, `1` for findings at or above `--fail-on` (unknown
 | `ALR08-S01` | `ALR08` | `resilience.py` | outbound HTTP call without a timeout |
 | `ALR08-S02` | `ALR08` | `resilience.py` | retry without a limit |
 | `ALR11-S01` | `ALR11` | `sandbox.py` | `trust_remote_code=True` on a model or dataset loader |
+| `ALR11-S02` | `ALR11` | `skills.py` | a skill or instruction file that downloads and runs code in one step |
 | `ALR12-S01` | `ALR12` | `endpoints.py` | plaintext `http://` or `ws://` endpoint |
 | `ALR13-S01` | `ALR13` | `memory.py` | web/tool output written to memory without validation |
 | `ALR13-S02` | `ALR13` | `memory.py` | memory shared across sessions (module-level store) |

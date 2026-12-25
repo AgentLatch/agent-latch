@@ -23,7 +23,7 @@ A gate is a security outcome AgentLatch checks for, such as "destructive actions
 | `ALR08` | Bounded execution | Agent loops and recursion have effective limits | `AG007`, `ALR08-S01`, `ALR08-S02` | `ASI08` | Art. 15 | partial | free |
 | `ALR09` | Human approval for sensitive actions | Destructive or outward-facing actions need human approval | `AG004`, `AG006`, `MAN001` | `ASI02`, `ASI03`, `ASI05`, `ASI09` | Art. 14 | partial | free |
 | `ALR10` | Secret hygiene | No credentials in source, config or prompts | `SEC001`, `ALR10-S01`, `ALR10-S02`, `ALR10-R01`, `ALR10-R02` | `ASI03`, `ASI04` | Art. 15 | partial | free |
-| `ALR11` | Dependency integrity | Pinned dependencies have no known advisories | `DEP001`, `ALR11-S01` | `ASI04` | Art. 15 | partial | free |
+| `ALR11` | Dependency integrity | Pinned dependencies have no known advisories | `DEP001`, `ALR11-S01`, `ALR11-S02` | `ASI04` | Art. 15 | partial | free |
 | `ALR12` | Secure transport | TLS is verified and agent or tool traffic does not use plain HTTP | `PY003`, `ALR12-S01` | `ASI02`, `ASI07` | Art. 15 | partial | free |
 | `ALR13` | Memory and context integrity | Untrusted content is not written to agent memory or vector stores | `ALR13-S01`, `ALR13-S02` | `ASI06` | Art. 15 | partial | free |
 | `ALR14` | Rogue agent containment | Agents cannot modify their own prompts or config, or spawn agents without limits | `ALR14-S01`, `ALR14-S02`, `ALR14-S03` | `ASI10` | Art. 14, Art. 15 | partial | free |
@@ -86,6 +86,7 @@ Detection details and blind spots for the static rules are in [RULES.md](RULES.m
 | `ALR10-R02` | `ALR10` | runtime | A credential in tool output lands in the model's context and transcripts | `ASI03` |
 | `DEP001` | `ALR11` | dependency audit (opt-in) | A known-vulnerable package is part of the agent's supply chain | `ASI04` |
 | `ALR11-S01` | `ALR11` | static | Trusting remote model code makes a hub repository part of the agent's supply chain | `ASI04` |
+| `ALR11-S02` | `ALR11` | static | A skill or instruction file that runs downloaded code adds unreviewed code to the agent | `ASI04` |
 | `PY003` | `ALR12` | static | Disabled TLS checks let anyone on the network read or alter the agent's traffic | `ASI02` |
 | `ALR12-S01` | `ALR12` | static | Plaintext endpoints let anyone on the path read or rewrite peer traffic | `ASI02`, `ASI07` |
 | `ALR13-S01` | `ALR13` | static | Untrusted text written to memory comes back as context the agent trusts | `ASI06` |

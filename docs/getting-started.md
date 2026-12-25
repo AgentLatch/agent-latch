@@ -125,6 +125,7 @@ for d in ~/projects/agents/*/; do agent-latch scan "$d"; done
 | `*.yaml`, `*.yml` | Prompt-like keys such as `system_prompt`, `instructions`, `goal`, `backstory`, `prompt` (`PRM*`), and secrets |
 | `*.prompt`, `*.prompty`, `*.j2`, `*.jinja`, `*.jinja2`, and `*.md`/`*.txt` inside a `prompts/` folder | Prompt rules (`PRM*`) and secrets |
 | `*.toml`, `*.ini`, `*.cfg`, `*.conf`, `*.properties`, `*.txt`, `.env*` | Secrets (`SEC001`, `ALR10-S01`, `ALR10-S02`); unquoted values are read in `.env` and config files, not in `.txt` |
+| `SKILL.md`, `CLAUDE.md`, `AGENTS.md`, editor rule files and `.claude/` Markdown | `PRM001`, `ALR01-S01`, `ALR11-S02` and secrets ([skill-scanning.md](skill-scanning.md)) |
 | `agent-manifest.yaml` in the target directory, and prompt files it references | Manifest rules (`MAN*`) and prompt rules (`PRM*`); referenced prompt files are also checked for secrets |
 | `requirements*.txt` | Dependency advisories (`DEP001`), only with `--dependencies` |
 
