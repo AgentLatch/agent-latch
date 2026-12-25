@@ -19,6 +19,7 @@ Single-file, name-based heuristics over the AST. Nothing is imported or executed
 from __future__ import annotations
 
 import ast
+from dataclasses import dataclass
 
 from agent_latch.astutil import walk
 from agent_latch.findings import Finding
@@ -100,7 +101,14 @@ def _code_execution_enabled(options: list[tuple[str, ast.expr]]) -> bool:
 
 def _allows(node: ast.AST | None) -> bool:
     """PermissionResultAllow(...): the Claude Agent SDK's "yes" from a can_use_tool callback."""
-    return isinstance(node, ast.Call) and _last(_dotted(node.func)) == "PermissionResultAllow"
+    if not isinstance(node, ast.Call) or _last(_dotted(node.func)) != "PermissionResultAllow":
+        return False
+    # updated_input=clean(tool_input) changes what runs, so the callback does restrict the call.
+    return all(
+        isinstance(keyword.value, (ast.Name, ast.Constant))
+        for keyword in node.keywords
+        if keyword.arg == "updated_input"
+    )
 
 
 def _is_log_call(node: ast.AST) -> bool:
@@ -128,16 +136,54 @@ def _always_allows(function: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
     )
 
 
-def _always_allow_callback(
-    value: ast.expr, functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]]
-) -> str | None:
-    """The name of a can_use_tool callback, defined in this file, that never says no."""
+@dataclass(frozen=True)
+class _Callables:
+    """The functions of one file that a can_use_tool value can name."""
+
+    functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]]  # not class methods
+    methods: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]]
+    classes: frozenset[str]
+    imported: frozenset[str]
+
+
+def _callables(tree: ast.Module) -> _Callables:
+    functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+    methods: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+    classes: set[str] = set()
+    imported: set[str] = set()
+    in_class: set[int] = set()
+    for node in walk(tree):  # parents come before their children
+        if isinstance(node, ast.ClassDef):
+            classes.add(node.name)
+            in_class.update(id(item) for item in node.body)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            imported.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            target = methods if id(node) in in_class else functions
+            target.setdefault(node.name, []).append(node)
+    return _Callables(functions, methods, frozenset(classes), frozenset(imported))
+
+
+def _always_allow_callback(value: ast.expr, known: _Callables) -> str | None:
+    """The name of a can_use_tool callback, defined in this file, that never says no.
+
+    A plain name means a function, never a method; self.x, cls.x, SomeClass.x and Class().x mean
+    a method of this file. An imported name is not resolved."""
     if isinstance(value, ast.Lambda):
         return "lambda" if _always_allows(value) else None
-    if not isinstance(value, (ast.Name, ast.Attribute)):
+    if isinstance(value, ast.Name):
+        if value.id in known.imported:
+            return None
+        definitions = known.functions.get(value.id, [])
+        name = value.id
+    elif isinstance(value, ast.Attribute):
+        owner = value.value.func if isinstance(value.value, ast.Call) else value.value
+        if _dotted(owner) not in {"self", "cls"} | known.classes:
+            return None
+        definitions = known.methods.get(value.attr, [])
+        name = value.attr
+    else:
         return None
-    name = _last(_dotted(value))
-    definitions = functions.get(name, [])
     return name if definitions and all(_always_allows(item) for item in definitions) else None
 
 
@@ -163,10 +209,7 @@ def _approval_findings(tree: ast.Module, path: str) -> list[Finding]:
             )
         )
 
-    functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
-    for node in walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            functions.setdefault(node.name, []).append(node)
+    known = _callables(tree)
 
     # Each finding points at the call's first line, as AG006 always has: inline ignore comments and
     # .agent-latch-ignore entries match by line, so moving it would break suppressions users already have.
@@ -191,7 +234,7 @@ def _approval_findings(tree: ast.Module, path: str) -> list[Finding]:
             elif name in _APPROVAL_MODE_KWARGS and mode in _NO_APPROVAL_VALUES:
                 add(node, "high", ("ASI09", "ASI02"), f"{callee}({name}={value!r})",
                     f"{name}={value!r} lets the agent act without asking a human.")
-            elif name == "can_use_tool" and (callback := _always_allow_callback(option, functions)):
+            elif name == "can_use_tool" and (callback := _always_allow_callback(option, known)):
                 add(node, "high", ("ASI09", "ASI02"), f"{callee}(can_use_tool={callback})",
                     (f"The can_use_tool callback {callback} returns PermissionResultAllow() for every "
                      "tool call, so the approval step never says no."))
@@ -334,19 +377,60 @@ def _wide_entry(entry: str) -> str | None:
     return None
 
 
+_SDK_MODULES = {"claude_agent_sdk", "claude_code_sdk"}
+_SDK_OPTION_CLASSES = {"ClaudeAgentOptions", "ClaudeCodeOptions"}
+
+
+def _imports_sdk(tree: ast.Module) -> bool:
+    for node in walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            modules = [node.module or ""]
+        elif isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        else:
+            continue
+        if any(module.split(".")[0] in _SDK_MODULES for module in modules):
+            return True
+    return False
+
+
+def _denied(entry: str, denied: list[str]) -> bool:
+    """Whether a disallowed_tools entry takes back everything this allowed_tools entry grants."""
+    tool = entry.strip().partition("(")[0].removesuffix("__*")
+    for deny in denied:
+        name, paren, rule = deny.strip().partition("(")
+        if paren and not (rule.endswith(")") and _matches_everything(rule[:-1])):
+            continue  # a narrow deny leaves the rest allowed
+        if name == "*" or name.removesuffix("__*") == tool:
+            return True
+    return False
+
+
 def _allowed_tools_findings(tree: ast.Module, path: str) -> list[Finding]:
     results: list[Finding] = []
+    uses_sdk = _imports_sdk(tree)
     for node in walk(tree):
         if not isinstance(node, ast.Call):
             continue
         callee = _last(_dotted(node.func)) or "call"
-        for name, option in _options(node):
+        # Other libraries have allowed_tools too, with other meanings.
+        if not uses_sdk and callee not in _SDK_OPTION_CLASSES:
+            continue
+        options = _options(node)
+        denied = [
+            value
+            for name, option in options
+            if name == "disallowed_tools" and isinstance(option, (ast.List, ast.Tuple, ast.Set))
+            for element in option.elts
+            if isinstance(value := _literal(element), str)
+        ]
+        for name, option in options:
             if name != "allowed_tools" or not isinstance(option, (ast.List, ast.Tuple, ast.Set)):
                 continue
             for element in option.elts:
                 entry = _literal(element)
                 why = _wide_entry(entry) if isinstance(entry, str) else None
-                if why is None:
+                if why is None or _denied(entry, denied):
                     continue
                 shell = entry.strip() == "*" or entry.strip().startswith("Bash")
                 results.append(

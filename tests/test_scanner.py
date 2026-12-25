@@ -1187,6 +1187,52 @@ def test_wide_allowed_tools_entries_are_reported(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        # disallowed_tools takes the whole tool back
+        "ClaudeAgentOptions(allowed_tools=['Bash'], disallowed_tools=['Bash'])\n",
+        "ClaudeAgentOptions(allowed_tools=['mcp__s__*'], disallowed_tools=['mcp__s'])\n",
+        # another library's allowed_tools
+        "Firewall(allowed_tools=['*'])\n",
+        # an imported callback is not judged by a method that happens to share its name
+        ("from claude_agent_sdk import ClaudeAgentOptions, PermissionResultAllow\n"
+        "from mylib import check\n"
+        "class Other:\n    def check(self):\n        return PermissionResultAllow()\n"
+        "ClaudeAgentOptions(can_use_tool=check)\n"),
+        # a callback that rewrites the input restricts it
+        ("def f(name, data, context):\n"
+        "    return PermissionResultAllow(updated_input=sanitize(data))\n"
+        "ClaudeAgentOptions(can_use_tool=f)\n"),
+    ],
+)
+def test_claude_sdk_controls_are_not_reported(tmp_path: Path, source: str) -> None:
+    (tmp_path / "agent.py").write_text(source, encoding="utf-8")
+    assert not [f for f in scan_project(tmp_path) if f.rule_id in {"ALR07-S01", "AGENTLATCH-AG006"}]
+
+
+@pytest.mark.parametrize(
+    ("source", "rule"),
+    [
+        ("ClaudeAgentOptions(allowed_tools=['Bash'], disallowed_tools=['Bash(rm:*)'])\n", "ALR07-S01"),
+        ("import claude_agent_sdk\nbuild(allowed_tools=['Bash'])\n", "ALR07-S01"),
+        (
+            ("class Guard:\n"
+            "    def allow(self, name, data, context):\n"
+            "        return PermissionResultAllow(updated_input=data)\n"
+            "    def options(self):\n"
+            "        return ClaudeAgentOptions(can_use_tool=self.allow)\n"),
+            "AGENTLATCH-AG006",
+        ),
+    ],
+)
+def test_claude_sdk_bypasses_survive_partial_controls(
+    tmp_path: Path, source: str, rule: str
+) -> None:
+    (tmp_path / "agent.py").write_text(source, encoding="utf-8")
+    assert rule in [f.rule_id for f in scan_project(tmp_path)]
+
+
 def test_wide_allowed_tools_in_test_files_are_low_severity(tmp_path: Path) -> None:
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_agent.py").write_text(
