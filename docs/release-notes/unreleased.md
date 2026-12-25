@@ -31,6 +31,8 @@ Changes since v0.6.0. These move into the next release's notes when it is tagged
 - **Finding verdicts**: each finding has a `verdict` (`strong`, `probable`, `needs_review`) derived from its confidence. In text, JSON and SARIF.
 - **JSON report schema**: reports carry `report_schema` (`agentlatch.report/1`); the schema is `docs/report-schema.json`.
 
+- **Docs:** [docs/plans.md](../plans.md) says what is free (the whole core, under MIT, for any use), what is planned as paid, and what to expect from support and upgrades.
+
 ## Changed
 
 - A low-confidence `high` or `critical` finding is now reported at `medium`, with a note in its message. No shipped rule is affected today; this applies to future heuristics.
