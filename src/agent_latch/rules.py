@@ -17,6 +17,7 @@ from agent_latch.astutil import walk
 from agent_latch.findings import Finding, cap_by_confidence, demote_test_findings, is_test_path
 from agent_latch.prompts import check_prompt_text
 from agent_latch.scan_coverage import ScanCoverage
+from agent_latch.skills import is_instruction_file, scan_instruction_file
 from agent_latch.taint import analyze_untrusted_flows
 
 __all__ = [
@@ -731,6 +732,9 @@ def scan_project_with_coverage(
             # Manifests get their own prompt checks in manifest.py; any other YAML may hold prompts.
             coverage.yaml_files += 1
             findings.extend(scan_prompt_yaml(relative, source, coverage))
+        elif is_instruction_file(relative_parts):
+            coverage.prompt_files += 1
+            findings.extend(scan_instruction_file(path, base, source))
         elif is_prompt_file(relative_parts):
             coverage.prompt_files += 1
             findings.extend(scan_prompt_file(path, base, source))

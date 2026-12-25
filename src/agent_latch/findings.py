@@ -26,6 +26,7 @@ TEST_DEMOTED_RULES = frozenset(
         "AGENTLATCH-AG007",
         "ALR10-S01",
         "ALR10-S02",
+        "ALR11-S02",
         "ALR14-S01",
         "ALR17-S01",
         "ALR17-S02",

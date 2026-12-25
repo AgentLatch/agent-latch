@@ -754,6 +754,7 @@ def test_every_rule_maps_only_to_known_owasp_categories() -> None:
         "rogue.py",
         "sandbox.py",
         "scope.py",
+        "skills.py",
     ):
         tree = ast.parse((source_dir / module).read_text(encoding="utf-8"))
         for node in ast.walk(tree):

@@ -274,6 +274,8 @@ GATES: tuple[Gate, ...] = (
              "A known-vulnerable package is part of the agent's supply chain"),
             ("ALR11-S01", "static",
              "Trusting remote model code makes a hub repository part of the agent's supply chain"),
+            ("ALR11-S02", "static",
+             "A skill or instruction file that runs downloaded code adds unreviewed code to the agent"),
         ),
     ),
     Gate(
