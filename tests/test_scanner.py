@@ -1003,8 +1003,9 @@ def test_project_suppressions_apply_only_with_project_ignores(tmp_path: Path, ca
     assert {item["path"] for item in json.loads(captured.out)["findings"]} == {"a.py", "b.py", "c.py"}
     assert "--project-ignores" in captured.err
 
-    trusted = ["scan", str(tmp_path), "--format", "json", "--fail-on", "high", "--project-ignores"]
-    assert cli.main(trusted) == 0
+    # Not named "trusted": CodeQL reads that name as a secret and follows it into every report message.
+    with_ignores = ["scan", str(tmp_path), "--format", "json", "--fail-on", "high", "--project-ignores"]
+    assert cli.main(with_ignores) == 0
     assert json.loads(capsys.readouterr().out)["findings"] == []
 
 
