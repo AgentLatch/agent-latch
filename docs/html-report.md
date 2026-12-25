@@ -18,17 +18,17 @@ The page shows only what that one command ran. It keeps no history, and opening 
 
 ## What the page shows
 
-The page covers everything the terminal prints after a scan, plus the detail that the terminal leaves out:
+The page covers everything the terminal prints after a scan, plus the detail that the terminal leaves out. It opens as a short summary; click a line for its detail. Printing opens every line.
 
 | Section | Contents |
 |---|---|
-| Header | What ran, when, the scan target and runtime run, the agent manifest, the dependency audit, and the result: passed, failing or error, the exit code, `--fail-on`, and the reasons it failed. |
-| 01 Summary | Static and runtime finding counts by severity, the audit-trail verdict, and how many gates have findings or are inconclusive. Coverage notes and gate errors are counted apart from findings. |
-| 02 Gates | One row per gate (`ALR01`–`ALR17`): its outcome, its detectors, its OWASP and EU AI Act references, and a state for the static scan and the runtime. The states are `findings`, `no findings`, `inconclusive`, `no checks` and `not run`. |
-| 03 Findings | Every finding, most severe first, with search and filters by source, severity and gate. Each finding has its rule, location, message, OWASP categories, gate and evidence. A static finding also has its confidence and verdict. A runtime finding also has its outcome, tool, event, the gate's own fields and its fingerprint. |
-| 04 Details | Run information (versions, report formats, targets, suppressed and hidden counts, run ID, monitor-only mode). Files scanned (what was read, skipped and why, files that did not parse). The dependency audit. The runtime gates that ran, with their events, errors and plugin package. The audit trail, record by record, with the head and anchor digests. Gate results that are not findings (passes, per-scan summaries, results suppressed by policy). The recorded MCP traffic from `events.csv`, without message excerpts. The OWASP Agentic Top 10 mapping with the static rules for each category. |
+| Header | What ran, when, the scan target and runtime run, the agent manifest, the dependency audit. When `--fail-on` is set, or the run exits with something other than `0`, a box explains the exit code and the reasons. The page never says a run passed. |
+| Counts | Static and runtime finding counts by severity, the audit-trail verdict, and how many gates have findings or are inconclusive. Coverage notes and gate errors are counted apart from findings. |
+| 01 Findings | What could not be checked is listed first: incomplete checks, gate errors, files not analysed, gates that did not run, and an audit trail that is not intact. Then one line per finding, with its severity, title and location; repeats of the same rule and title share a line. Critical, high and unknown-severity findings are listed, and each lower severity folds into one line. If there are none of those, the most severe level present is listed. Search and filters by source, severity and gate list every match. An open line shows the rule, location, message, OWASP categories, gate and evidence. A static finding also has its confidence and verdict. A runtime finding also has its outcome, tool, event, the gate's own fields and its fingerprint. |
+| 02 Gates | Two closed groups: gates with findings or incomplete checks, and the rest. Each row has the gate's outcome, its detectors, its OWASP and EU AI Act references, and a state for the static scan and the runtime. The states are `findings`, `no findings`, `inconclusive`, `no checks`, `not run`, `not installed` and `disabled`. |
+| 03 Details | Run information (versions, report formats, targets, suppressed and hidden counts, run ID, monitor-only mode). Files scanned (what was read, skipped and why, files that did not parse). The dependency audit. The runtime gates that ran, with their events, errors and plugin package. The audit trail, record by record, with the head and anchor digests. Gate results that are not findings (checks with no finding, per-scan summaries, results suppressed by policy). The recorded MCP traffic from `events.csv`, without message excerpts. The OWASP Agentic Top 10 mapping with the static rules for each category. |
 
-`--min-severity` decides which findings the page lists. The gate table still counts the ones it left out and says how many, so a gate is never shown as clean because its findings were hidden.
+`--min-severity` decides which findings the page lists. The gate tables still count the ones it left out and says how many, so a gate is never shown as clean because its findings were hidden.
 
 The traffic is read only from `events.csv` beside the results file, and only rows of the same run are shown. If you moved it with `import-logs --events-csv`, put a copy there under that name.
 
