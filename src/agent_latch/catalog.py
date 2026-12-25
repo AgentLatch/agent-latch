@@ -210,6 +210,9 @@ GATES: tuple[Gate, ...] = (
              "The tool has no scope limit, so the agent holds full shell or file access"),
             ("AGENTLATCH-MAN002", "manifest",
              "The manifest grants everything instead of what the tool needs"),
+            ("ALR07-S01", "static",
+             ("A whole tool or MCP server is pre-approved, so every input and every new tool runs "
+              "without a scope limit")),
         ),
     ),
     Gate(

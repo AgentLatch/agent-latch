@@ -403,6 +403,27 @@ def test_inline_ignore_comments_are_rule_specific(tmp_path: Path) -> None:
     assert suppressed == 2
 
 
+def test_ag006_ignore_on_a_multi_line_call_first_line_still_applies(tmp_path: Path) -> None:
+    (tmp_path / "agent.py").write_text(
+        "from autogen import UserProxyAgent\n"
+        "proxy = UserProxyAgent(  # agent-latch: ignore[AG006]\n"
+        "    'ops',\n"
+        "    human_input_mode='NEVER',\n"
+        "    code_execution_config={'work_dir': '.'},\n"
+        ")\n"
+        "options = ClaudeAgentOptions(  # agent-latch: ignore[AG006]\n"
+        "    model='m',\n"
+        "    permission_mode='bypassPermissions',\n"
+        ")\n",
+        encoding="utf-8",
+    )
+
+    findings, suppressed = filter_findings(scan_project(tmp_path), tmp_path, (), inline=True)
+
+    assert [item for item in findings if item.rule_id == "AGENTLATCH-AG006"] == []
+    assert suppressed == 2
+
+
 def test_ignore_file_supports_paths_rules_and_lines(tmp_path: Path, capsys) -> None:
     (tmp_path / "vendor").mkdir()
     (tmp_path / "vendor" / "lib.py").write_text("eval('x')\n", encoding="utf-8")
@@ -1084,6 +1105,143 @@ def test_disabled_human_approval_is_reported(tmp_path: Path) -> None:
     }
 
     assert found == {2: ("ASI09", "ASI05"), 4: ("ASI09", "ASI02"), 5: ("ASI09", "ASI02"), 6: ("ASI09", "ASI02")}
+
+
+def test_claude_agent_sdk_approval_bypasses_are_reported(tmp_path: Path) -> None:
+    (tmp_path / "agent.py").write_text(
+        "from claude_agent_sdk import ClaudeAgentOptions, PermissionResultAllow, PermissionResultDeny\n"
+        "async def allow_everything(tool_name, tool_input, context):\n"
+        '    """Approves every call."""\n'
+        "    print(f'approved {tool_name}')\n"
+        "    return PermissionResultAllow()\n"
+        "async def checked(tool_name, tool_input, context):\n"
+        "    if tool_name == 'Bash' and 'rm' in tool_input.get('command', ''):\n"
+        "        return PermissionResultDeny(message='no deletes')\n"
+        "    return PermissionResultAllow()\n"
+        "ops = ClaudeAgentOptions(\n"
+        "    model='m',\n"
+        "    can_use_tool=allow_everything,\n"
+        ")\n"
+        "safe = ClaudeAgentOptions(can_use_tool=checked)\n"
+        "writer = ClaudeAgentOptions(permission_mode='acceptEdits')\n"
+        "auto = ClaudeAgentOptions(permission_mode='auto')\n"
+        "unpacked = ClaudeAgentOptions(**{'permission_mode': 'bypassPermissions'})\n"
+        "via_dict = ClaudeAgentOptions(**dict(permission_mode='acceptEdits'))\n"
+        "quick = ClaudeAgentOptions(can_use_tool=lambda *args: PermissionResultAllow())\n"
+        "default = ClaudeAgentOptions(permission_mode='default')\n"
+        "plan = ClaudeAgentOptions(permission_mode='plan')\n"
+        "unknown = ClaudeAgentOptions(can_use_tool=imported_callback)\n",
+        encoding="utf-8",
+    )
+
+    findings = [item for item in scan_project(tmp_path) if item.rule_id == "AGENTLATCH-AG006"]
+    found = {item.line: (item.severity, item.evidence) for item in findings}
+
+    # The multi-line call is reported on its first line, where suppressions for AG006 have always gone.
+    assert found == {
+        10: ("high", "ClaudeAgentOptions(can_use_tool=allow_everything)"),
+        15: ("medium", "ClaudeAgentOptions(permission_mode='acceptEdits')"),
+        16: ("medium", "ClaudeAgentOptions(permission_mode='auto')"),
+        17: ("high", "ClaudeAgentOptions(permission_mode='bypassPermissions')"),
+        18: ("medium", "dict(permission_mode='acceptEdits')"),
+        19: ("high", "ClaudeAgentOptions(can_use_tool=lambda)"),
+    }
+    [auto] = [item for item in findings if item.line == 16]
+    assert "model classifier" in auto.message
+
+
+def test_wide_allowed_tools_entries_are_reported(tmp_path: Path) -> None:
+    (tmp_path / "agent.py").write_text(
+        "from claude_agent_sdk import ClaudeAgentOptions\n"
+        "researcher = ClaudeAgentOptions(allowed_tools=['mcp__agentlatch__*'])\n"
+        "writer = ClaudeAgentOptions(allowed_tools=['Bash', 'Write'])\n"
+        "editor = ClaudeAgentOptions(\n"
+        "    allowed_tools=[\n"
+        "        'Read',\n"
+        "        'Edit',\n"
+        "        'Bash(*)',\n"
+        "        'mcp__github',\n"
+        "    ],\n"
+        ")\n"
+        "unpacked = ClaudeAgentOptions(**{'allowed_tools': ['Write(/**)']})\n"
+        "scoped = ClaudeAgentOptions(allowed_tools=['mcp__srv__fetch', 'Bash(git status)', 'Bash(npm test:*)',\n"
+        "                                           'Read', 'Grep', 'mcp__srv__get_*', 'Edit(src/**)'])\n"
+        "built = ClaudeAgentOptions(allowed_tools=tools)\n",
+        encoding="utf-8",
+    )
+
+    found = sorted(
+        (item.line, item.column, item.severity, item.owasp, item.evidence)
+        for item in scan_project(tmp_path)
+        if item.rule_id == "ALR07-S01"
+    )
+
+    assert found == [
+        (2, 48, "medium", ("ASI02",), "ClaudeAgentOptions(allowed_tools=['mcp__agentlatch__*'])"),
+        (3, 44, "high", ("ASI02", "ASI05"), "ClaudeAgentOptions(allowed_tools=['Bash'])"),
+        (3, 52, "medium", ("ASI02",), "ClaudeAgentOptions(allowed_tools=['Write'])"),
+        (7, 9, "medium", ("ASI02",), "ClaudeAgentOptions(allowed_tools=['Edit'])"),
+        (8, 9, "high", ("ASI02", "ASI05"), "ClaudeAgentOptions(allowed_tools=['Bash(*)'])"),
+        (9, 9, "medium", ("ASI02",), "ClaudeAgentOptions(allowed_tools=['mcp__github'])"),
+        (12, 52, "medium", ("ASI02",), "ClaudeAgentOptions(allowed_tools=['Write(/**)'])"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # disallowed_tools takes the whole tool back
+        "ClaudeAgentOptions(allowed_tools=['Bash'], disallowed_tools=['Bash'])\n",
+        "ClaudeAgentOptions(allowed_tools=['mcp__s__*'], disallowed_tools=['mcp__s'])\n",
+        # another library's allowed_tools
+        "Firewall(allowed_tools=['*'])\n",
+        # an imported callback is not judged by a method that happens to share its name
+        ("from claude_agent_sdk import ClaudeAgentOptions, PermissionResultAllow\n"
+        "from mylib import check\n"
+        "class Other:\n    def check(self):\n        return PermissionResultAllow()\n"
+        "ClaudeAgentOptions(can_use_tool=check)\n"),
+        # a callback that rewrites the input restricts it
+        ("def f(name, data, context):\n"
+        "    return PermissionResultAllow(updated_input=sanitize(data))\n"
+        "ClaudeAgentOptions(can_use_tool=f)\n"),
+    ],
+)
+def test_claude_sdk_controls_are_not_reported(tmp_path: Path, source: str) -> None:
+    (tmp_path / "agent.py").write_text(source, encoding="utf-8")
+    assert not [f for f in scan_project(tmp_path) if f.rule_id in {"ALR07-S01", "AGENTLATCH-AG006"}]
+
+
+@pytest.mark.parametrize(
+    ("source", "rule"),
+    [
+        ("ClaudeAgentOptions(allowed_tools=['Bash'], disallowed_tools=['Bash(rm:*)'])\n", "ALR07-S01"),
+        ("import claude_agent_sdk\nbuild(allowed_tools=['Bash'])\n", "ALR07-S01"),
+        (
+            ("class Guard:\n"
+            "    def allow(self, name, data, context):\n"
+            "        return PermissionResultAllow(updated_input=data)\n"
+            "    def options(self):\n"
+            "        return ClaudeAgentOptions(can_use_tool=self.allow)\n"),
+            "AGENTLATCH-AG006",
+        ),
+    ],
+)
+def test_claude_sdk_bypasses_survive_partial_controls(
+    tmp_path: Path, source: str, rule: str
+) -> None:
+    (tmp_path / "agent.py").write_text(source, encoding="utf-8")
+    assert rule in [f.rule_id for f in scan_project(tmp_path)]
+
+
+def test_wide_allowed_tools_in_test_files_are_low_severity(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_agent.py").write_text(
+        "options = ClaudeAgentOptions(allowed_tools=['Bash'])\n", encoding="utf-8"
+    )
+
+    [finding] = [item for item in scan_project(tmp_path) if item.rule_id == "ALR07-S01"]
+
+    assert (finding.severity, finding.path) == ("low", "tests/test_agent.py")
 
 
 def test_unbounded_agent_loops_are_reported(tmp_path: Path) -> None:
