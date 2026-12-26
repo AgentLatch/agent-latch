@@ -4,6 +4,7 @@ Changes since v0.6.0. These move into the next release's notes when it is tagged
 
 ## New
 
+- **Built-in demo.** `agent-latch demo` writes a deliberately insecure example agent to `~/agent-latch/demo/vulnerable-agent/` and scans it. `demo` is now a command name: scan a folder of that name with `agent-latch ./demo`. Guide: [docs/demo.md](../demo.md).
 - **Skill and instruction files.** `SKILL.md`, `CLAUDE.md`, `AGENTS.md`, editor rule files and `.claude/` Markdown are now checked for injected instructions, invisible characters and download-and-run commands (`ALR11-S02`). A scan that was clean can now report findings. Guide: [docs/skill-scanning.md](../skill-scanning.md).
 - **HTML report.** Every `agent-latch` report run writes one self-contained HTML page and prints `Full report (contains findings, share with care): file://…` as the last line, on stderr.
   - A static scan writes `~/agent-latch/reports/<target>-<hash>.html` (one per target, replaced on the next scan). A runtime or combined report writes `report.html` beside `gate-results.csv`. The page is never written inside the scanned project.

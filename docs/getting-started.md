@@ -86,6 +86,8 @@ Check the install with `agent-latch --version`.
 
 ## Run a scan
 
+No project to hand? `agent-latch demo` scans a built-in insecure example ([details](demo.md)).
+
 ```sh
 # Scan the current directory
 agent-latch scan

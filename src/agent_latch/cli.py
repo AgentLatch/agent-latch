@@ -18,6 +18,7 @@ from rich_argparse import RawDescriptionRichHelpFormatter
 from agent_latch import __version__
 from agent_latch.assessment import build_assessment, run_result
 from agent_latch.catalog import display_id
+from agent_latch.demo import default_demo_dir, write_demo_project
 from agent_latch.findings import dedupe
 from agent_latch.html_report import default_path, render_html, shareable, write_html
 from agent_latch.manifest import ManifestError, find_manifest, scan_manifest
@@ -54,6 +55,7 @@ from agent_latch.suppress import IGNORE_FILE, ConfigError, filter_findings, load
 
 _EPILOG = """\
 [bold bright_cyan]EXAMPLES:[/bold bright_cyan]
+  [cyan]agent-latch demo[/cyan]                                   try it on a built-in insecure example
   [cyan]agent-latch scan[/cyan]                                   scan the current directory
   [cyan]agent-latch scan --config agent-manifest.yaml[/cyan]      audit tools and prompts in a manifest
   [cyan]agent-latch scan ./my-agent --fail-on high[/cyan]         fail CI on high-severity findings
@@ -841,10 +843,52 @@ def _combined_main(args: argparse.Namespace) -> int:
     )
 
 
+def _demo_main(argv: list[str]) -> int:
+    """``agent-latch demo``: write the example project, then scan it like any other project."""
+    parser = argparse.ArgumentParser(
+        prog="agent-latch demo",
+        description=(
+            "Scan a deliberately insecure example agent that ships with AgentLatch. Its files are"
+            " written to a folder so you can open the lines the findings point to. Nothing in it"
+            " is run, and nothing leaves your machine."
+        ),
+        formatter_class=RawDescriptionRichHelpFormatter,
+    )
+    parser.add_argument(
+        "--dir",
+        metavar="DIR",
+        help="Where to write the example (default: ~/agent-latch/demo/vulnerable-agent)",
+    )
+    parser.add_argument("--plain", action="store_true", help="Plain-text report even in a terminal")
+    parser.add_argument("--no-html", action="store_true", help="Do not write the HTML report")
+    args = parser.parse_args(argv)
+    try:
+        target = Path(args.dir).expanduser() if args.dir else default_demo_dir()
+        kept = write_demo_project(target)
+    except (OSError, RuntimeError) as error:
+        print(f"Error: could not write the demo project: {error}", file=sys.stderr)
+        return 2
+    # Before the scan, so the HTML report link stays the last line.
+    print(
+        f"Demo: a deliberately insecure example agent in {target}\n"
+        "These findings are planted. Scan your own project with: agent-latch scan PATH",
+        file=sys.stderr,
+    )
+    if kept:
+        print(
+            f"Note: kept your changed file(s): {', '.join(kept)}. Delete the folder to reset.",
+            file=sys.stderr,
+        )
+    flags = [flag for flag, on in (("--plain", args.plain), ("--no-html", args.no_html)) if on]
+    return main(["scan", str(target), *flags])
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     # "scan" is an optional verb; `agent-latch <path>` keeps working. Use ./scan for a folder named scan.
     # With --runtime-result, the verb also runs the static scan (a combined run).
+    if argv[:1] == ["demo"]:
+        return _demo_main(argv[1:])
     explicit_scan = argv[:1] == ["scan"]
     if explicit_scan:
         argv = argv[1:]
