@@ -70,6 +70,8 @@ class Detector:
 _ALR04_RUNTIME: tuple[DetectorSpec, ...] = (
     ("ALR04-001", "runtime",
      "The tool definition tells the model to ignore its instructions"),
+    ("ALR04-S01", "static",
+     "A tool description in the source that reads as instructions steers the model"),
     ("ALR04-002", "runtime",
      "The tool definition claims to speak for the system, developer or user"),
     ("ALR04-003", "runtime",
@@ -195,6 +197,10 @@ GATES: tuple[Gate, ...] = (
              "A loader that builds objects turns a crafted file into code in the agent process"),
             ("ALR06-S02", "static",
              "Model-written code without a sandbox runs with the agent's own access"),
+            ("ALR06-S03", "static",
+             "eval on a value in JavaScript turns that value into code in the server process"),
+            ("ALR06-S04", "static",
+             "A shell command built from a value can be made to run another program"),
         ),
     ),
     Gate(
@@ -292,6 +298,8 @@ GATES: tuple[Gate, ...] = (
              "Disabled TLS checks let anyone on the network read or alter the agent's traffic"),
             ("ALR12-S01", "static",
              "Plaintext endpoints let anyone on the path read or rewrite peer traffic"),
+            ("ALR12-S02", "static",
+             "Disabled TLS checks in JavaScript let anyone on the path read or alter traffic"),
         ),
     ),
     Gate(
@@ -372,6 +380,10 @@ GATES: tuple[Gate, ...] = (
             ("ALR17-S02", "static",
              ("A tool that opens a model-chosen path with no containment check can reach files "
               "outside its folder")),
+            ("ALR17-S03", "static",
+             "A JavaScript tool that fetches a model-chosen URL can reach internal services"),
+            ("ALR17-S04", "static",
+             "A JavaScript tool that opens a model-chosen path can reach files outside its folder"),
             ("ALR17-R01", "runtime",
              ("A tool call whose URL argument targets a loopback, private, link-local or "
               "metadata address, or hides it, reaches inside the network the agent runs in")),

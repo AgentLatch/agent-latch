@@ -31,6 +31,10 @@ TEST_DEMOTED_RULES = frozenset(
         "ALR14-S01",
         "ALR17-S01",
         "ALR17-S02",
+        "ALR06-S03",
+        "ALR06-S04",
+        "ALR17-S03",
+        "ALR17-S04",
     }
 )
 

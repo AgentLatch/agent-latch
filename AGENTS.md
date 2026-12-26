@@ -8,6 +8,7 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 - Python agent source code (AST-based rules, tool/approval analysis, prompts written in code, and a small intra-file taint analysis),
 - skill and agent instruction files (`SKILL.md`, `CLAUDE.md`, `AGENTS.md`, editor rule files, `.claude/` Markdown),
+- JavaScript and TypeScript MCP servers (most agent rules; optional `[js]` extra),
 - prompts in any YAML file (for example CrewAI `config/agents.yaml`) and prompt template files (`.prompt`, `.prompty`, `.j2`, `.jinja`, `.jinja2`, and `.md`/`.txt` under a `prompts/` folder),
 - optionally, agent manifests (`agent-manifest.yaml`) declaring tools, permissions, auth, and prompts, plus the prompt files they reference,
 - optionally, pinned Python dependencies via `pip-audit` (`--dependencies`).
@@ -47,11 +48,11 @@ AgentLatch is often run on agents someone else wrote, so nothing inside the scan
 
 | ID | Category | Gates | Current rules |
 |---|---|---|---|
-| ASI01 | Agent Goal Hijack | `ALR01`, `ALR04`, `ALR05` | `AG003`, `PRM001`, `PRM002`, `ALR01-S01`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR05-R01`, `ALR05-R02`, `ALR05-R03` |
-| ASI02 | Tool Misuse and Exploitation | `ALR02`, `ALR03`, `ALR04`, `ALR06`, `ALR07`, `ALR09`, `ALR12`, `ALR17` | `PY001`, `PY002`, `PY003`, `AG001`, `AG002`, `AG004`, `AG005`, `AG006`, `MAN001`, `MAN002`, `MAN003`, `ALR02-001`, `ALR02-002`, `ALR02-003`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR06-S02`, `ALR07-S01`, `ALR12-S01`, `ALR17-S01`, `ALR17-S02`, `ALR17-R01`, `ALR17-R02` |
-| ASI03 | Identity and Privilege Abuse | `ALR03`, `ALR07`, `ALR09`, `ALR10`, `ALR17` | `AG001`, `AG004`, `AG005`, `SEC001`, `MAN001`, `MAN002`, `MAN003`, `ALR03-S01`, `ALR10-S01`, `ALR10-S02`, `ALR10-R01`, `ALR10-R02`, `ALR17-S01`, `ALR17-S02`, `ALR17-R01`, `ALR17-R02` |
-| ASI04 | Agentic Supply Chain Vulnerabilities | `ALR02`, `ALR03`, `ALR04`, `ALR10`, `ALR11` | `SEC001`, `DEP001`, `ALR02-001`, `ALR02-002`, `ALR02-003`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR10-S01`, `ALR10-S02`, `ALR11-S01`, `ALR11-S02` |
-| ASI05 | Unexpected Code Execution (RCE) | `ALR06`, `ALR07`, `ALR09` | `PY001`, `PY002`, `AG002`, `AG004`, `AG005`, `AG006`, `MAN001`, `ALR06-S01`, `ALR06-S02`, `ALR07-S01` |
+| ASI01 | Agent Goal Hijack | `ALR01`, `ALR04`, `ALR05` | `AG003`, `PRM001`, `PRM002`, `ALR01-S01`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR05-R01`, `ALR05-R02`, `ALR05-R03`, `ALR04-S01` |
+| ASI02 | Tool Misuse and Exploitation | `ALR02`, `ALR03`, `ALR04`, `ALR06`, `ALR07`, `ALR09`, `ALR12`, `ALR17` | `PY001`, `PY002`, `PY003`, `AG001`, `AG002`, `AG004`, `AG005`, `AG006`, `MAN001`, `MAN002`, `MAN003`, `ALR02-001`, `ALR02-002`, `ALR02-003`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR06-S02`, `ALR07-S01`, `ALR12-S01`, `ALR17-S01`, `ALR17-S02`, `ALR17-R01`, `ALR17-R02`, `ALR04-S01`, `ALR06-S03`, `ALR06-S04`, `ALR12-S02`, `ALR17-S03`, `ALR17-S04` |
+| ASI03 | Identity and Privilege Abuse | `ALR03`, `ALR07`, `ALR09`, `ALR10`, `ALR17` | `AG001`, `AG004`, `AG005`, `SEC001`, `MAN001`, `MAN002`, `MAN003`, `ALR03-S01`, `ALR10-S01`, `ALR10-S02`, `ALR10-R01`, `ALR10-R02`, `ALR17-S01`, `ALR17-S02`, `ALR17-R01`, `ALR17-R02`, `ALR17-S03`, `ALR17-S04` |
+| ASI04 | Agentic Supply Chain Vulnerabilities | `ALR02`, `ALR03`, `ALR04`, `ALR10`, `ALR11` | `SEC001`, `DEP001`, `ALR02-001`, `ALR02-002`, `ALR02-003`, `ALR04-R01`, `ALR04-R02`, `ALR04-R03`, `ALR10-S01`, `ALR10-S02`, `ALR11-S01`, `ALR11-S02`, `ALR04-S01` |
+| ASI05 | Unexpected Code Execution (RCE) | `ALR06`, `ALR07`, `ALR09` | `PY001`, `PY002`, `AG002`, `AG004`, `AG005`, `AG006`, `MAN001`, `ALR06-S01`, `ALR06-S02`, `ALR07-S01`, `ALR06-S03`, `ALR06-S04` |
 | ASI06 | Memory & Context Poisoning | `ALR13` | `ALR13-S01`, `ALR13-S02` (partial) |
 | ASI07 | Insecure Inter-Agent Communication | `ALR03`, `ALR12` | `ALR03-S01`, `ALR12-S01` (partial) |
 | ASI08 | Cascading Failures | `ALR08` | `AG007`, `ALR08-S01`, `ALR08-S02` (partial) |
@@ -88,6 +89,9 @@ src/agent_latch/
   endpoints.py    # ALR12-S01 plaintext endpoints, ALR03-S01 server bound to all interfaces (ASI07)
   resilience.py   # ALR08-S01 missing timeout, ALR08-S02 unbounded retry (ASI08)
   rogue.py        # ALR14: self-modification, persistence, runtime installs (ASI10)
+  js_scan.py      # JavaScript/TypeScript (tree-sitter, `[js]` extra): ALR04-S01, ALR06-S03/S04, ALR12-S02, ALR17-S03/S04; iterative walks only, nothing is run
+  js_agent.py     # the Python agent rules on JavaScript/TypeScript, same rule IDs (prompts, AG004/006/007, ALR03/06/07/08/12/14)
+  js_tree.py      # tree helpers, MCP tool registrations and small taint for the two modules above
   skills.py       # skill and agent instruction files: PRM001, ALR01-S01, ALR11-S02
   sandbox.py      # ALR06 unsafe deserialization and unsandboxed code, ALR11-S01 trust_remote_code
   scope.py        # ALR17-S01 model-chosen URL (SSRF) and ALR17-S02 model-chosen path (traversal) in model-exposed tools; reuses agent_code's tool detection
@@ -144,6 +148,7 @@ src/agent_latch/
     audit_tool.py # `audit-tool`: MCP server with read-only query_audit_log and recent_events, holds only an EventReader [needs fastmcp]
     cli.py        # agent-latch-runtime console script (`proxy`, `import-logs`, `gates`, `connectors`, `anchor`, `verify`, `audit-tool`, `baseline`, `demo`)
 tests/test_scanner.py          # scanner unit tests (synthetic fixtures via tmp_path)
+tests/test_js_scan.py          # js_scan.py: positive, safe, hostile and missing-parser cases (skipped without `[js]`)
 tests/test_skills.py           # skill and agent instruction files (skills.py)
 tests/test_changed_files.py    # --changed-from
 tests/test_demo.py             # `agent-latch demo`, and the packaged example kept equal to examples/vulnerable-agent
@@ -210,7 +215,7 @@ Python 3.11+ is required. The repo uses a local `.venv`.
 
 ```sh
 python3 -m venv .venv && source .venv/bin/activate
-python -m pip install -e ".[dev,audit,runtime]"
+python -m pip install -e ".[dev,audit,runtime]"   # dev includes the [js] parser
 python -m pytest          # run all tests
 ruff check .              # lint (line-length 100, target py311)
 ```
@@ -298,6 +303,12 @@ Exit codes are `0` for passed, `1` for findings at or above `--fail-on` (unknown
 | `ALR04-R03` | `ALR04` | `gates/alr04.py` | tool name collides with or resembles another server's listed tool |
 | `ALR06-S01` | `ALR06` | `sandbox.py` | unsafe deserialization (`yaml.load`, `pickle`, `torch.load`, dangerous loader options) |
 | `ALR06-S02` | `ALR06` | `sandbox.py` | model-written code runs without a sandbox |
+| `ALR04-S01` | `ALR04` | `js_scan.py` | JS/TS tool or parameter description that reads as instructions |
+| `ALR06-S03` | `ALR06` | `js_scan.py` | JS/TS `eval`, `new Function`, `vm` on a non-literal |
+| `ALR06-S04` | `ALR06` | `js_scan.py` | JS/TS shell command built from a non-literal |
+| `ALR12-S02` | `ALR12` | `js_scan.py` | JS/TS TLS certificate checks switched off |
+| `ALR17-S03` | `ALR17` | `js_scan.py` | JS/TS tool fetches a URL from its arguments with no host check |
+| `ALR17-S04` | `ALR17` | `js_scan.py` | JS/TS tool opens a path from its arguments with no containment check |
 | `ALR07-S01` | `ALR07` | `oversight.py` | `allowed_tools` entry that pre-approves a whole tool or MCP server (`"Bash"`, `"Bash(*)"`, `"mcp__srv__*"`) |
 | `ALR08-S01` | `ALR08` | `resilience.py` | outbound HTTP call without a timeout |
 | `ALR08-S02` | `ALR08` | `resilience.py` | retry without a limit |
@@ -314,7 +325,9 @@ Exit codes are `0` for passed, `1` for findings at or above `--fail-on` (unknown
 | `ALR17-R01` | `ALR17` | `gates/alr17.py` | tool-call URL argument that targets a metadata/loopback/private/link-local address or hides one |
 | `ALR17-R02` | `ALR17` | `gates/alr17.py` | tool-call path argument that climbs out of its folder or names a credential or system file |
 
-Full behavior and blind spots: `docs/RULES.md`.
+Full behavior and blind spots: `docs/RULES.md` (JavaScript/TypeScript: `docs/js-scanning.md`).
+
+`js_agent.py` runs these on JavaScript/TypeScript with the same IDs: `PRM001`, `PRM002`, `ALR01-S01`, `AG004`, `AG006`, `AG007`, `ALR03-S01`, `ALR06-S01`, `ALR07-S01`, `ALR08-S01`, `ALR08-S02`, `ALR12-S01`, `ALR14-S01`, `ALR14-S02`, `ALR14-S03`. When one of them changes in Python, check its JavaScript form too.
 
 ### Runtime gates
 
@@ -335,7 +348,7 @@ Runtime gates are monitor-only plugins in `agent_latch/gates/` (one module per g
 
 - Container images: keep them free of Node.js, compilers and the source tree, running as user `10001`, with the base image pinned by digest and dependencies installed from the hash-pinned locks with `--only-binary=:all:`. A server that needs another runtime goes in its own container or a user-built derived image (`docs/docker.md`).
 - Paid connector packages and the `agentlatch-license` library live in a private repository (`docs/connector-licensing.md`), outside this one. Paid code never enters this repository, its wheels or its container images.
-- Keep runtime dependencies minimal: `rich`, `rich-argparse`, `PyYAML`. `pip-audit` is an optional `[audit]` extra, and pinned `fastmcp` is the optional `[runtime]` extra (`import agent_latch.runtime` must not import it). Do not add new runtime dependencies without strong justification.
+- Keep runtime dependencies minimal: `rich`, `rich-argparse`, `PyYAML`. `pip-audit` is an optional `[audit]` extra, the tree-sitter grammars are the optional `[js]` extra (a scan without them must record unchecked files in coverage), and pinned `fastmcp` is the optional `[runtime]` extra (`import agent_latch.runtime` must not import it). Do not add new runtime dependencies without strong justification.
 - Use `from __future__ import annotations`, type hints, and `pathlib.Path` throughout. Use frozen dataclasses for value types.
 - Rules are static heuristics. Parse with `ast` and never import or execute scanned code. Load YAML only with `yaml.SafeLoader` (see `manifest._LineLoader`).
 - The project walker (`rules.iter_project_files` / `scan_project`) visits every folder and every text file (see the design principle above). By file type: `.py` gets source, agent, and prompt rules; `.yaml`/`.yml` (except manifests, which `manifest.py` handles) gets YAML prompt checks; prompt templates (`rules.PROMPT_SUFFIXES`, and `.md`/`.txt` under a `prompts/` folder) get prompt rules; every text file gets `SEC001`, `ALR10-S01` and `ALR10-S02`; unquoted `SEC001` values are read only in `.env` and config files (`rules._CONFIG_SUFFIXES`). Keep these limits intentional and documented in `docs/getting-started.md`.
@@ -388,6 +401,7 @@ Before building a check, look at how established open-source tools handle it. Bo
 
 - `README.md`: overview, install, the five how-to sections (scan, CI, runtime monitor, ledger, connect an app), FAQ, limitations, roadmap
 - `docs/pr-scanning.md`: `--changed-from`, reporting only what a branch changed
+- `docs/js-scanning.md`: JavaScript/TypeScript checks, the `[js]` extra and blind spots
 - `docs/skill-scanning.md`: which skill and instruction files are checked, and for what
 - `docs/demo.md`: `agent-latch demo`, the built-in insecure example
 - `docs/client-setup.md`: `agent-latch init`, one-command proxy setup for Claude Code and Cursor

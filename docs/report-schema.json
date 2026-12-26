@@ -180,6 +180,34 @@
           "type": "integer",
           "minimum": 0
         },
+        "javascript_files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "javascript_unparsed": {
+          "type": "object",
+          "required": [
+            "count",
+            "paths"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "javascript_not_checked": {
+          "type": "integer",
+          "minimum": 0
+        },
         "unreadable_directories": {
           "type": "object",
           "required": [

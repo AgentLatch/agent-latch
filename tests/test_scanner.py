@@ -776,6 +776,8 @@ def test_every_rule_maps_only_to_known_owasp_categories() -> None:
         "sandbox.py",
         "scope.py",
         "skills.py",
+        "js_scan.py",
+        "js_agent.py",
     ):
         tree = ast.parse((source_dir / module).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -808,7 +810,8 @@ def test_every_detector_belongs_to_one_gate_within_its_owasp_categories() -> Non
     for rule_id in RULE_CATEGORIES:
         assert (rule_id in catalog.DETECTORS_BY_ID) != (rule_id in catalog.DIAGNOSTICS), rule_id
     runtime = {d.id for d in catalog.DETECTORS if not d.id.startswith("AGENTLATCH-")}
-    assert {d.id for d in catalog.detectors_for("ALR04")} == set(alr04.RULE_IDS.values())
+    runtime_alr04 = {d.id for d in catalog.detectors_for("ALR04") if d.mode == "runtime"}
+    assert runtime_alr04 == set(alr04.RULE_IDS.values())
     assert {alr04.RULE_COVERAGE, alr04.RULE_SUMMARY} <= set(catalog.DIAGNOSTICS)
     assert alr04.OWASP == list(catalog.gate("ALR04").owasp)
     assert {d.id for d in catalog.detectors_for("ALR16")} == set(alr16.RULE_IDS.values())

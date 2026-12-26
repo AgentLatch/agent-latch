@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from agent_latch import js_scan
 from agent_latch.agent_code import scan_agent_code, scan_prompt_yaml
 from agent_latch.astutil import walk
 from agent_latch.findings import Finding, cap_by_confidence, demote_test_findings, is_test_path
@@ -725,6 +726,12 @@ def scan_project_with_coverage(
         relative_parts = path.relative_to(base).parts
 
         suffix = path.suffix.lower()
+        if suffix in js_scan.JS_SUFFIXES:
+            if js_scan.available():
+                coverage.javascript_files += 1
+                findings.extend(js_scan.scan_javascript(relative, suffix, raw, coverage))
+            else:
+                coverage.javascript_not_checked += 1
         if suffix == ".py":
             coverage.python_files += 1
             findings.extend(scan_python(path, base, source, coverage))

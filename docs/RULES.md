@@ -97,6 +97,10 @@ calls, and their OWASP mappings are informational.
 | ALR04-R02 | `ALR04` | Tool input schema accepts conversation context or credential parameters | ASI01 Agent Goal Hijack; ASI02 Tool Misuse and Exploitation; ASI04 Agentic Supply Chain Vulnerabilities | Name- and schema-based heuristic; benign authentication or context tools can match. |
 | ALR04-R03 | `ALR04` | Tool name collides with or resembles a name listed by another server in the same run | ASI01 Agent Goal Hijack; ASI02 Tool Misuse and Exploitation; ASI04 Agentic Supply Chain Vulnerabilities | Uses only observed listings, so later registrations and servers not routed through the proxy are unseen. |
 
+## JavaScript and TypeScript checks
+
+`ALR04-S01`, `ALR06-S03`, `ALR06-S04`, `ALR12-S02`, `ALR17-S03` and `ALR17-S04` run on JavaScript and TypeScript files when the `[js]` extra is installed, and so do `PRM001`, `PRM002`, `ALR01-S01`, `AG004`, `AG006`, `AG007`, `ALR03-S01`, `ALR06-S01`, `ALR07-S01`, `ALR08-S01`, `ALR08-S02`, `ALR12-S01`, `ALR14-S01`, `ALR14-S02`, `ALR14-S03`. Detection and blind spots: [js-scanning.md](js-scanning.md).
+
 ## OWASP category list and coverage report
 
 Category IDs and names are defined once in `src/agent_latch/owasp.py` (`ASI_CATEGORIES`), using the titles from the OWASP publication. A test checks that every rule maps only to those IDs.

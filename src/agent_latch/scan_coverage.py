@@ -36,6 +36,11 @@ class ScanCoverage:
     yaml_files: int = 0
     yaml_unparsed: list[str] = field(default_factory=list)
     prompt_files: int = 0
+    javascript_files: int = 0
+    javascript_unparsed: list[str] = field(default_factory=list)
+    javascript_unparsed_total: int = 0
+    # JavaScript/TypeScript files whose code rules did not run because the [js] extra is missing.
+    javascript_not_checked: int = 0
     skipped: dict[str, int] = field(default_factory=dict)
     skipped_paths: list[tuple[str, str]] = field(default_factory=list)
     environments: list[str] = field(default_factory=list)
@@ -64,6 +69,11 @@ class ScanCoverage:
         if len(self.yaml_unparsed) < MAX_LISTED:
             self.yaml_unparsed.append(path)
 
+    def unparsed_javascript(self, path: str) -> None:
+        self.javascript_unparsed_total += 1
+        if len(self.javascript_unparsed) < MAX_LISTED:
+            self.javascript_unparsed.append(path)
+
     def unreadable_directory(self, path: str) -> None:
         self.unreadable_directories_total += 1
         if len(self.unreadable_directories) < MAX_LISTED:
@@ -88,6 +98,8 @@ class ScanCoverage:
             self.skipped_total
             or self.python_unparsed_total
             or self.yaml_unparsed_total
+            or self.javascript_unparsed_total
+            or self.javascript_not_checked
             or self.unreadable_directories_total
         )
 
@@ -106,6 +118,12 @@ class ScanCoverage:
                 "paths": list(self.yaml_unparsed),
             },
             "prompt_files": self.prompt_files,
+            "javascript_files": self.javascript_files,
+            "javascript_unparsed": {
+                "count": self.javascript_unparsed_total,
+                "paths": list(self.javascript_unparsed),
+            },
+            "javascript_not_checked": self.javascript_not_checked,
             "unreadable_directories": {
                 "count": self.unreadable_directories_total,
                 "paths": list(self.unreadable_directories),
@@ -129,7 +147,9 @@ class ScanCoverage:
         lines = [
             (
                 f"Scan coverage: read {self.files_read} of {self.files_seen} file(s) "
-                f"({self.python_files} Python, {self.yaml_files} YAML, {self.prompt_files} prompt)."
+                f"({self.python_files} Python, {self.yaml_files} YAML, {self.prompt_files} prompt"
+                + (f", {self.javascript_files} JavaScript/TypeScript" if self.javascript_files else "")
+                + ")."
             )
         ]
         if self.unreadable_directories_total:
@@ -152,6 +172,18 @@ class ScanCoverage:
                 f"  Not analysed: {self.yaml_unparsed_total} YAML file(s) could not be parsed, so "
                 f"the prompt rules did not run on: "
                 + _listed(self.yaml_unparsed, self.yaml_unparsed_total)
+            )
+        if self.javascript_not_checked:
+            lines.append(
+                f"  Not analysed: {self.javascript_not_checked} JavaScript/TypeScript file(s), "
+                "because their parser is not installed, so only the secret checks ran on them. "
+                'Install "agentlatch-security[js]".'
+            )
+        if self.javascript_unparsed_total:
+            lines.append(
+                f"  Partly analysed: {self.javascript_unparsed_total} JavaScript/TypeScript "
+                "file(s) with syntax the parser could not read: "
+                + _listed(self.javascript_unparsed, self.javascript_unparsed_total)
             )
         if self.environments_total:
             lines.append(
