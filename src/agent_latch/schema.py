@@ -85,6 +85,8 @@ REPORT_SCHEMA: dict[str, Any] = {
         "suppressed_count": {"type": "integer", "minimum": 0},
         "min_severity": {"type": ["string", "null"]},
         "hidden_below_min_severity": {"type": "integer", "minimum": 0},
+        "changed_from": {"type": ["string", "null"]},
+        "hidden_unchanged": {"type": "integer", "minimum": 0},
         "dependency_audit": {
             "type": ["object", "null"],
             "required": ["status", "manifest_count", "note"],

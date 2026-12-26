@@ -68,6 +68,7 @@ src/agent_latch/
   __init__.py     # __version__ (keep in sync with pyproject.toml)
   cli.py          # argparse + rich CLI, interactive mode, exit codes, report dispatch
   demo.py         # `demo`: writes demo_project/ (a copy of examples/vulnerable-agent without its README, kept identical by a test) for the CLI to scan
+  changed.py      # --changed-from: drops findings in files equal to the merge base; reads git objects only and hashes in Python, so nothing in the project's git config runs
   findings.py     # Finding dataclass; dedupe() for merging findings; is_test_path() for test-file severity
   rules.py        # PY*/AG001/AG002/SEC001/ALR10-S01/ALR10-S02 rules, project walker, prompt-file scan, pip-audit integration
   agent_code.py   # manifest-free agent checks: prompts in code/YAML (PRM*), AG004, AG005
@@ -209,7 +210,7 @@ agent-latch demo [--dir DIR] [--plain] [--no-html]
 agent-latch [scan] [path] [--config MANIFEST] [--exclude PATH]... [--ignore-file FILE]
             [--project-ignores] [--dependencies] [-i/--interactive]
             [--format text|json|sarif|html] [--output FILE] [--no-html] [--plain] [--min-severity LEVEL]
-            [--fail-on none|low|medium|high|critical]
+            [--fail-on none|low|medium|high|critical] [--changed-from REF]
             [--runtime-result [CSV]] [--ledger FILE] [--anchor PATH] [--ledger-rows N]
             [--database FILE] [--database-anchor PATH] [-V]
 
@@ -363,6 +364,7 @@ Before building a check, look at how established open-source tools handle it. Bo
 ## Documentation map
 
 - `README.md`: overview, install, the five how-to sections (scan, CI, runtime monitor, ledger, connect an app), FAQ, limitations, roadmap
+- `docs/pr-scanning.md`: `--changed-from`, reporting only what a branch changed
 - `docs/demo.md`: `agent-latch demo`, the built-in insecure example
 - `docs/getting-started.md`: install (incl. Windows), options, ignores, output formats, exit codes, troubleshooting
 - `docs/html-report.md`: the HTML report every run writes: sections, where the file goes, `--no-html` and `--format html`, the combined static and runtime run, safety and sharing

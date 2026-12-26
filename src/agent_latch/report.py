@@ -173,12 +173,22 @@ def json_report(
     min_severity: str | None = None,
     hidden: int = 0,
     scan_coverage: ScanCoverage | None = None,
+    changed_from: str | None = None,
+    hidden_unchanged: int = 0,
 ) -> str:
     payload = report_dict(
         findings, scanned_path, dependency_manifests, manifest, suppressed, min_severity, hidden,
-        scan_coverage,
+        scan_coverage, changed_from, hidden_unchanged,
     )
     return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def changed_from_line(ref: str, hidden_unchanged: int) -> str:
+    """Said in every report narrowed by ``--changed-from``, so it is never read as a full one."""
+    return (
+        f"Only files changed since {ref} are reported: {hidden_unchanged} finding(s) in unchanged"
+        " files not shown."
+    )
 
 
 def report_dict(
@@ -190,6 +200,8 @@ def report_dict(
     min_severity: str | None = None,
     hidden: int = 0,
     scan_coverage: ScanCoverage | None = None,
+    changed_from: str | None = None,
+    hidden_unchanged: int = 0,
 ) -> dict[str, Any]:
     """The static report (``agentlatch.report/1``) as a dict: ``json_report`` and the combined
     assessment both use it."""
@@ -202,6 +214,8 @@ def report_dict(
         "suppressed_count": suppressed,
         "min_severity": min_severity,
         "hidden_below_min_severity": hidden,
+        "changed_from": changed_from,
+        "hidden_unchanged": hidden_unchanged,
         "dependency_audit": (
             {
                 "status": "completed" if dependency_manifests else "no_supported_manifests",
@@ -232,6 +246,8 @@ def sarif_report(
     min_severity: str | None = None,
     hidden: int = 0,
     scan_coverage: ScanCoverage | None = None,
+    changed_from: str | None = None,
+    hidden_unchanged: int = 0,
 ) -> str:
     rules_by_id: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
@@ -309,6 +325,8 @@ def sarif_report(
                     "suppressedCount": suppressed,
                     "minSeverity": min_severity,
                     "hiddenBelowMinSeverityCount": hidden,
+                    "changedFrom": changed_from,
+                    "hiddenUnchangedCount": hidden_unchanged,
                 },
                 "results": results,
             }
@@ -326,6 +344,8 @@ def text_report(
     min_severity: str | None = None,
     hidden: int = 0,
     scan_coverage: ScanCoverage | None = None,
+    changed_from: str | None = None,
+    hidden_unchanged: int = 0,
 ) -> str:
     header = f"AgentLatch scan: {scanned_path}"
     if manifest is not None:
@@ -334,6 +354,8 @@ def text_report(
         header += f"\n{suppressed} finding(s) suppressed by ignore rules or inline comments."
     if hidden:
         header += f"\n{hidden} finding(s) below --min-severity {min_severity} not shown."
+    if changed_from is not None:
+        header += f"\n{changed_from_line(changed_from, hidden_unchanged)}"
     if not findings:
         lines = [
             header,

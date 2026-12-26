@@ -594,6 +594,9 @@ footer a:hover { color: var(--paper); }
     if (staticReport && staticReport.suppressed_count) {
       tail.push(plural(staticReport.suppressed_count, "static-scan finding") + " suppressed by ignore rules or inline comments");
     }
+    if (staticReport && staticReport.changed_from) {
+      tail.push("Only files changed since " + staticReport.changed_from + " are reported: " + plural(staticReport.hidden_unchanged || 0, "static-scan finding") + " in unchanged files not shown");
+    }
     [[staticReport, "static-scan"], [runtimeReport, "runtime"]].forEach(function (pair) {
       var r = pair[0];
       if (r && r.hidden_below_min_severity) {
@@ -809,6 +812,8 @@ footer a:hover { color: var(--paper); }
     ["Suppressed", staticReport ? plural(staticReport.suppressed_count || 0, "finding") + " (ignore rules, inline comments)" : ""],
     ["Static min severity", staticReport && staticReport.min_severity ?
       staticReport.min_severity + " · " + plural(staticReport.hidden_below_min_severity || 0, "finding") + " hidden" : ""],
+    ["Changed files only", staticReport && staticReport.changed_from ?
+      "since " + staticReport.changed_from + " · " + plural(staticReport.hidden_unchanged || 0, "finding") + " hidden" : ""],
     ["Runtime results", runtimeReport && runtimeReport.results_file],
     ["Run ID", runtimeReport && runtimeReport.events && runtimeReport.events.run_id],
     ["Runtime format", runtimeReport && runtimeReport.report_schema],

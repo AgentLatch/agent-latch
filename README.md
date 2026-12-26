@@ -22,6 +22,8 @@ agent-latch demo          # scans a built-in insecure example agent
 agent-latch scan .        # then scan your own project
 ```
 
+On a pull request, `agent-latch scan . --changed-from origin/main` reports only the files the branch changed ([details](https://github.com/AgentLatch/agent-latch/blob/main/docs/pr-scanning.md)).
+
 Needs Python 3.11+. `demo` is newer than v0.6.0; until the next release, install from this repository to use it. [What the demo does](https://github.com/AgentLatch/agent-latch/blob/main/docs/demo.md).
 
 ![Example AgentLatch scan showing detected security findings](https://raw.githubusercontent.com/AgentLatch/agent-latch/main/docs/assets/gent-latch-scan-example.png)
