@@ -47,7 +47,7 @@ Or use the container image `ghcr.io/agentlatch/agent-latch-runtime`; an app star
 
 ## Connect an app
 
-Change the server's entry in the app's MCP config: the command becomes `agent-latch-runtime`, and the real server command moves after `--`.
+For Claude Code and Cursor, [`agent-latch init`](client-setup.md) makes this change for you and asks before writing it. By hand, change the server's entry in the app's MCP config: the command becomes `agent-latch-runtime`, and the real server command moves after `--`.
 
 Before:
 

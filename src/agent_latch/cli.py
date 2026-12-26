@@ -22,6 +22,7 @@ from agent_latch.changed import ChangedFilesError, split_unchanged
 from agent_latch.demo import default_demo_dir, write_demo_project
 from agent_latch.findings import dedupe
 from agent_latch.html_report import default_path, render_html, shareable, write_html
+from agent_latch.init_clients import init_main
 from agent_latch.manifest import ManifestError, find_manifest, scan_manifest
 from agent_latch.owasp import OWASP_AGENTIC_TITLE, category_label, coverage, coverage_status
 from agent_latch.report import (
@@ -58,6 +59,7 @@ from agent_latch.suppress import IGNORE_FILE, ConfigError, filter_findings, load
 _EPILOG = """\
 [bold bright_cyan]EXAMPLES:[/bold bright_cyan]
   [cyan]agent-latch demo[/cyan]                                   try it on a built-in insecure example
+  [cyan]agent-latch init cursor[/cyan]                            record an app's MCP tool calls
   [cyan]agent-latch scan[/cyan]                                   scan the current directory
   [cyan]agent-latch scan --config agent-manifest.yaml[/cyan]      audit tools and prompts in a manifest
   [cyan]agent-latch scan ./my-agent --fail-on high[/cyan]         fail CI on high-severity findings
@@ -919,6 +921,8 @@ def main(argv: list[str] | None = None) -> int:
     # With --runtime-result, the verb also runs the static scan (a combined run).
     if argv[:1] == ["demo"]:
         return _demo_main(argv[1:])
+    if argv[:1] == ["init"]:
+        return init_main(argv[1:])
     explicit_scan = argv[:1] == ["scan"]
     if explicit_scan:
         argv = argv[1:]

@@ -7,6 +7,7 @@ Guidance for AI coding agents (and humans) working in this repository.
 **AgentLatch** is a local-first, static security scanner for AI-agent projects. It checks:
 
 - Python agent source code (AST-based rules, tool/approval analysis, prompts written in code, and a small intra-file taint analysis),
+- skill and agent instruction files (`SKILL.md`, `CLAUDE.md`, `AGENTS.md`, editor rule files, `.claude/` Markdown),
 - prompts in any YAML file (for example CrewAI `config/agents.yaml`) and prompt template files (`.prompt`, `.prompty`, `.j2`, `.jinja`, `.jinja2`, and `.md`/`.txt` under a `prompts/` folder),
 - optionally, agent manifests (`agent-manifest.yaml`) declaring tools, permissions, auth, and prompts, plus the prompt files they reference,
 - optionally, pinned Python dependencies via `pip-audit` (`--dependencies`).
@@ -14,6 +15,14 @@ Guidance for AI coding agents (and humans) working in this repository.
 It reports findings as a terminal table / plain text, JSON, or SARIF, and runs as a CLI, a pre-commit hook, or a composite GitHub Action. Findings map to the OWASP Top 10 for Agentic Applications (informational only).
 
 Status: **early proof of concept (v0.6.0)**. Never overstate coverage. A clean scan is not a security guarantee, and docs and messages must say so.
+
+## Keep AGENTS.md, README.md and llms.txt in sync
+
+These three files describe the same product to agents, users and LLMs. **A change that adds, removes or renames something they describe updates all three in the same change**: a command or flag, a rule, gate or detector, a scanned file type, a supported client or framework, a document under `docs/`, or a limit. Nothing checks this automatically, so verify it before finishing:
+
+- `README.md`: the section for the feature, the rule tables and the Documentation table.
+- `llms.txt`: the key facts, the command reference, the gate, rule and runtime check lists, and the Docs links.
+- `AGENTS.md`: the repository layout, CLI reference, rule tables, runtime gates and documentation map.
 
 ## Design principle: the scanned project is untrusted
 
@@ -68,6 +77,7 @@ src/agent_latch/
   __init__.py     # __version__ (keep in sync with pyproject.toml)
   cli.py          # argparse + rich CLI, interactive mode, exit codes, report dispatch
   demo.py         # `demo`: writes demo_project/ (a copy of examples/vulnerable-agent without its README, kept identical by a test) for the CLI to scan
+  init_clients.py # `init claude-code|cursor`: wraps command MCP servers in an app's settings with the runtime proxy; previews (masked), asks, backs up; runs nothing from the file
   changed.py      # --changed-from: drops findings in files equal to the merge base; reads git objects only and hashes in Python, so nothing in the project's git config runs
   findings.py     # Finding dataclass; dedupe() for merging findings; is_test_path() for test-file severity
   rules.py        # PY*/AG001/AG002/SEC001/ALR10-S01/ALR10-S02 rules, project walker, prompt-file scan, pip-audit integration
@@ -134,6 +144,10 @@ src/agent_latch/
     audit_tool.py # `audit-tool`: MCP server with read-only query_audit_log and recent_events, holds only an EventReader [needs fastmcp]
     cli.py        # agent-latch-runtime console script (`proxy`, `import-logs`, `gates`, `connectors`, `anchor`, `verify`, `audit-tool`, `baseline`, `demo`)
 tests/test_scanner.py          # scanner unit tests (synthetic fixtures via tmp_path)
+tests/test_skills.py           # skill and agent instruction files (skills.py)
+tests/test_changed_files.py    # --changed-from
+tests/test_demo.py             # `agent-latch demo`, and the packaged example kept equal to examples/vulnerable-agent
+tests/test_init_clients.py     # `init`: preview masking, consent, backup, hostile settings files
 tests/test_ledger.py           # ledger: chain, anchor, and every tamper case (edit, delete, truncate, rebuild)
 tests/test_runtime.py          # runtime tests that need no FastMCP
 tests/test_runtime_importer.py # normalizer, importer and import-logs CLI tests (no FastMCP)
@@ -146,6 +160,8 @@ tests/test_alr03.py            # ALR03 endpoint-trust gate: identification and i
 tests/test_alr04.py            # ALR04 baseline against the synthetic normalized events
 tests/test_alr05.py            # ALR05 tool-output checks: positive, benign and coverage cases
 tests/test_alr05_eval.py       # ALR05 held-out detection targets (recall >= 80%, FP <= 10%)
+tests/test_alr03_eval.py       # ALR03-003 held-out identity targets (recall >= 80%, FP <= 10%)
+tests/test_alr16.py            # ALR16 package installs: benign and malicious corpus in runtime_fixtures/alr16_events.json
 tests/test_alr10.py            # ALR10: masking metadata, severity, policy, leak-proofing (SQLite, SARIF) and the inline labeled corpus
 tests/test_alr10_heldout.py    # ALR10 validation on runtime_fixtures/alr10_heldout.json: request and response rates, known misses
 tests/test_alr10_static_heldout.py  # ALR10 static validation (SEC001, ALR10-S01, ALR10-S02) on static_fixtures/alr10_static_heldout.json: recall, FP rate, known misses
@@ -157,6 +173,7 @@ tests/test_runtime_results.py  # runtime findings report, including a later gate
 tests/test_assessment.py       # combined run, gate rollup states, exit codes and the assessment schema
 tests/test_html_report.py      # HTML report: data round-trip, hostile text, the CSP hashes, nothing loaded from the network
 tests/test_gate_plugins.py     # gate plugins: entry-point discovery and order, duplicates, skipped/unlicensed/disabled plugins, coverage file/report/SARIF, gates command, --no-plugin-gates, example plugin
+tests/test_gate_plugins_review.py # regressions from the gate plugin review (coverage, loader, report)
 tests/gate_contract.py         # assert_gate_conforms: the contract every runtime gate passes (built in and plugin)
 tests/conftest.py              # hides gate plugins installed in the developer's environment from every test
 tests/test_connectors.py       # connector selection, options and `env:` secrets, discovery, delivery and errors from import-logs (fake connectors, no network)
@@ -164,7 +181,7 @@ tests/runtime_fixtures/        # demo-server wrapper, audit_reader_server (a rea
 examples/vulnerable-agent/     # deliberately insecure demo project + expected SARIF
 examples/gate-plugin/          # stand-in gate plugin package (DEMO01, synthetic) and a recorded trace fixture with a delete tool
 scripts/demo-gate-plugins.sh   # gate plugin demo: fresh venv, core only, then the example plugin and each failure switch (replays the fixture; no fastmcp)
-scripts/agentlatch-chatgpt.ps1 # one-command ChatGPT tunnel setup and start (Windows); .sh for macOS/Linux
+scripts/agentlatch-chatgpt.ps1 # one-command ChatGPT tunnel setup and start (Windows); agentlatch-chatgpt.sh for macOS/Linux
 docs/                          # getting-started, agent-manifest, ci, RULES, release notes, brand assets
 action.yml                     # composite GitHub Action (isolated venv, SARIF path rewrite, summary)
 Dockerfile                     # two images: --target scanner (agent-latch), --target runtime (agent-latch-runtime)
@@ -172,7 +189,12 @@ Dockerfile                     # two images: --target scanner (agent-latch), --t
 docker/requirements-*.txt      # hash-pinned image dependency locks; regenerate with scripts/update-docker-locks.sh
 .pre-commit-hooks.yaml         # pre-commit hook definition (`agent-latch scan --fail-on high`)
 .agent-latch-ignore            # suppressions for the repo's own self-scan
+.coderabbit.yaml               # advisory code review settings
+.gitleaksignore                # accepted Gitleaks findings
+challenges/                    # ASI01-ASI03 challenge exercises
 .github/workflows/tests.yml    # CI: tests + ruff (py3.11–3.14), runtime tests, action smoke test, self-scan
+.github/workflows/codeql.yml # CI: CodeQL for Python and JavaScript/TypeScript (push, pull request, weekly)
+.github/workflows/gitleaks.yml # CI: Gitleaks over the full history (push, pull request, weekly)
 .github/workflows/code-quality.yml # CI: ruff check across the repo, npm audit --audit-level=high for web/
 .github/workflows/publish.yml  # PyPI release via Trusted Publishing (on GitHub release; manual run → TestPyPI; PRs get a dry run that never publishes)
 .github/workflows/images.yml   # build + smoke-test both images on PRs; push to GHCR on release (provenance, SBOM)
@@ -207,6 +229,7 @@ agent-latch scan --format sarif --output agent-latch.sarif
 
 ```
 agent-latch demo [--dir DIR] [--plain] [--no-html]
+agent-latch init claude-code|cursor [--project DIR] [--server NAME]... [--yes]
 agent-latch [scan] [path] [--config MANIFEST] [--exclude PATH]... [--ignore-file FILE]
             [--project-ignores] [--dependencies] [-i/--interactive]
             [--format text|json|sarif|html] [--output FILE] [--no-html] [--plain] [--min-severity LEVEL]
@@ -295,7 +318,7 @@ Full behavior and blind spots: `docs/RULES.md`.
 
 ### Runtime gates
 
-Runtime gates are monitor-only plugins in `agent_latch/gates/` (one module per gate, `GATE_ID` = the gate ID, `GATE_API = 1`, `evaluate(event)`), discovered by the importer and run on every normalized event. Gates can also be installed from another package through the `agent_latch.gates` entry point (`runtime/gate_api.py` is the contract, `docs/gate-plugins.md` the guide): `importer.discover_gates_with_status` loads the built-in modules by name, then plugins by entry-point name, and returns a `GateStatus` for each (`discover_gates` keeps its signature). A built-in problem raises `ValueError`; a plugin that fails to import, misses the contract or declares another `GATE_API` is skipped with one warning; `availability()` returning `unavailable` keeps a gate out of the run; `GateDisabled` from `evaluate` stops that gate for the rest of the run; a duplicate `GATE_ID` anywhere (or the reserved `ALR15`) is a `ValueError`, so `import-logs` exits `2` before it writes anything. Plugins come only from the operator's Python environment, never from the monitored project, the logs or a policy file, and `import-logs --no-plugin-gates` imports none. Every runtime path (`import-logs`, `demo`, the proxy's automatic import) passes the statuses to the importer, which writes `gate-coverage.json` beside `gate-results.csv` (mode `0600`) and prints a coverage summary; `--runtime-result` and the runtime SARIF (`runs[0].properties.gateCoverage`) repeat it. Coverage never changes findings, severity, CSV columns or exit codes, and the static JSON report does not carry it. `catalog.Gate` has `tier` (`free` or `pro`; all `free` today, and a `pro` gate with no plugin shows as `not installed`) and `policy_keys`. No paid code and no `agentlatch_*` import belongs in this repository (tested). They report findings and never block. Today seven ship: `alr02.py` (tool definition integrity: changed `ALR02-001`, added `ALR02-002`, removed `ALR02-003` against a baseline from `--policy` key `alr02_baseline`; coverage `ALR02-090` is inconclusive, never a pass), `alr03.py` (endpoint trust from the recorded handshake: server identification `ALR03-001`, identity change `ALR03-002`, name impersonation `ALR03-003` — non-regex string similarity) `alr04.py` (tool schema injection), `alr05.py` (instruction-like content in tool results) `alr10.py` (secret-like values crossing the tool boundary, from masked payloads only) `alr16.py` (package installs invoked through tool arguments: `ALR16-001` to `ALR16-004`, gate `ALR16`, see `catalog.GATES`) and `alr17.py` (tool argument scoping: `ALR17-R01` URLs, `ALR17-R02` paths; policy key `allowed_internal_hosts`; it never resolves a host name and its evidence is a signal, a field pointer and a SHA-256, never the URL or path). Every gate shares one operator policy file (`import-logs --policy`, top-level keys; the file is operator configuration, never from the monitored project) and lists the keys it reads in `POLICY_KEYS`, so unknown keys can be warned about. Diagnostics follow one pattern for every new gate: `ALRnn-090` coverage and `ALRnn-099` per-scan summary. Two released IDs predate it and keep their names because they shipped in v0.6.0 and code-scanning history is keyed on them: `ALR05-R90` and `ALR10-R90` (coverage). Never rename or renumber a released ID; a new ID is added beside it instead. Register a runtime gate's detectors in its gate's `detectors` group in `catalog.GATES` (IDs `ALRnn-0nn`), add its coverage/summary IDs to `catalog.DIAGNOSTICS`, and regenerate `docs/GATES.md`.
+Runtime gates are monitor-only plugins in `agent_latch/gates/` (one module per gate, `GATE_ID` = the gate ID, `GATE_API = 1`, `evaluate(event)`), discovered by the importer and run on every normalized event. Gates can also be installed from another package through the `agent_latch.gates` entry point (`runtime/gate_api.py` is the contract, `docs/gate-plugins.md` the guide): `importer.discover_gates_with_status` loads the built-in modules by name, then plugins by entry-point name, and returns a `GateStatus` for each (`discover_gates` keeps its signature). A built-in problem raises `ValueError`; a plugin that fails to import, misses the contract or declares another `GATE_API` is skipped with one warning; `availability()` returning `unavailable` keeps a gate out of the run; `GateDisabled` from `evaluate` stops that gate for the rest of the run; a duplicate `GATE_ID` anywhere (or the reserved `ALR15`) is a `ValueError`, so `import-logs` exits `2` before it writes anything. Plugins come only from the operator's Python environment, never from the monitored project, the logs or a policy file, and `import-logs --no-plugin-gates` imports none. Every runtime path (`import-logs`, `demo`, the proxy's automatic import) passes the statuses to the importer, which writes `gate-coverage.json` beside `gate-results.csv` (mode `0600`) and prints a coverage summary; `--runtime-result` and the runtime SARIF (`runs[0].properties.gateCoverage`) repeat it. Coverage never changes findings, severity, CSV columns or exit codes, and the static JSON report does not carry it. `catalog.Gate` has `tier` (`free` or `pro`; all `free` today, and a `pro` gate with no plugin shows as `not installed`) and `policy_keys`. No paid code and no `agentlatch_*` import belongs in this repository (tested). They report findings and never block. Today seven ship: `alr02.py` (tool definition integrity: changed `ALR02-001`, added `ALR02-002`, removed `ALR02-003` against a baseline from `--policy` key `alr02_baseline`; coverage `ALR02-090` is inconclusive, never a pass), `alr03.py` (endpoint trust from the recorded handshake: server identification `ALR03-001`, identity change `ALR03-002`, name impersonation `ALR03-003` — non-regex string similarity) `alr04.py` (tool schema injection: text detectors `ALR04-001` to `ALR04-009`, and `ALR04-R01` to `R03`), `alr05.py` (instruction-like content in tool results) `alr10.py` (secret-like values crossing the tool boundary, from masked payloads only) `alr16.py` (package installs invoked through tool arguments: `ALR16-001` unreviewed install, `ALR16-002` custom source, `ALR16-003` unpinned or lookalike, `ALR16-004` shell chain; gate `ALR16`, see `catalog.GATES`) and `alr17.py` (tool argument scoping: `ALR17-R01` URLs, `ALR17-R02` paths; policy key `allowed_internal_hosts`; it never resolves a host name and its evidence is a signal, a field pointer and a SHA-256, never the URL or path). Every gate shares one operator policy file (`import-logs --policy`, top-level keys; the file is operator configuration, never from the monitored project) and lists the keys it reads in `POLICY_KEYS`, so unknown keys can be warned about. Diagnostics follow one pattern for every new gate: `ALRnn-090` coverage and `ALRnn-099` per-scan summary. Two released IDs predate it and keep their names because they shipped in v0.6.0 and code-scanning history is keyed on them: `ALR05-R90` and `ALR10-R90` (coverage). Never rename or renumber a released ID; a new ID is added beside it instead. Register a runtime gate's detectors in its gate's `detectors` group in `catalog.GATES` (IDs `ALRnn-0nn`), add its coverage/summary IDs to `catalog.DIAGNOSTICS`, and regenerate `docs/GATES.md`.
 
 ### Adding or changing a rule
 
@@ -365,7 +388,9 @@ Before building a check, look at how established open-source tools handle it. Bo
 
 - `README.md`: overview, install, the five how-to sections (scan, CI, runtime monitor, ledger, connect an app), FAQ, limitations, roadmap
 - `docs/pr-scanning.md`: `--changed-from`, reporting only what a branch changed
+- `docs/skill-scanning.md`: which skill and instruction files are checked, and for what
 - `docs/demo.md`: `agent-latch demo`, the built-in insecure example
+- `docs/client-setup.md`: `agent-latch init`, one-command proxy setup for Claude Code and Cursor
 - `docs/getting-started.md`: install (incl. Windows), options, ignores, output formats, exit codes, troubleshooting
 - `docs/html-report.md`: the HTML report every run writes: sections, where the file goes, `--no-html` and `--format html`, the combined static and runtime run, safety and sharing
 - `docs/agent-manifest.md`: manifest schema and checks
@@ -382,8 +407,10 @@ Before building a check, look at how established open-source tools handle it. Bo
 - `docs/ledger-setup.md`: ten-minute setup, where to put the anchor, wiring the report and CI, troubleshooting
 - `docs/ledger-reference.md`: on-disk formats, digest inputs, Python API, CLI and exit codes, adding an anchor destination
 - `docs/ledger-operations.md`: cost, anchor cadence, retention and rotation, incident runbook
-- `docs/connectors.md`: design for log connectors (stores, exporters, archives): lifecycle, event batch format, error behavior, registration, versioning. Not implemented yet
+- `docs/connectors.md`: design for log connectors (stores, exporters, archives): lifecycle, event batch format, error behavior, registration, versioning. Partly implemented (contract, `--connector` flags, `connectors` command); no connector package ships yet
 - `docs/connector-licensing.md`: design for paid connector packages: MIT core vs. commercial packages, distribution, offline license files, behavior on missing/expired/invalid licenses, pending legal review. Not implemented yet
+- `docs/clients/claude-desktop.md`, `docs/clients/cursor.md`, `docs/clients/vscode-copilot.md`, `docs/clients/antigravity.md`: step-by-step client guides
+- `docs/github-organization-profile.md`: copy for the GitHub organization page
 - `docs/clients/chatgpt.md`: ChatGPT reaches the proxy through OpenAI's Secure MCP Tunnel. Local apps use the config change in `docs/runtime.md`
 - `mcp-server/SETUP.md`: the only place with step-by-step gateway setup and agent connection instructions, including starting `import-logs --database` before a live CrewAI or Claude Desktop run; `mcp-server/README.md` is an overview that links to it
 - `CONTRIBUTING.md`, `SECURITY.md`, `llms.txt`

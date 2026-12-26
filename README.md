@@ -35,7 +35,7 @@ Needs Python 3.11+. `demo` is newer than v0.6.0; until the next release, install
 AgentLatch checks an AI agent at three points, and you can use each on its own:
 
 1. **Static scan:** reads an agent project's code, prompts and manifests before anything runs, and reports risky patterns with the file and line.
-2. **Runtime monitor (preview):** sits between an agent and its MCP server, records the tool traffic with secrets masked, and flags tool lists that differ from an approved baseline (ALR02), unidentified or look-alike servers (ALR03), tool definitions that contain instruction-like content (ALR04) and secret-like values crossing the tool boundary (ALR10).
+2. **Runtime monitor (preview):** sits between an agent and its MCP server, records the tool traffic with secrets masked, and flags tool lists that differ from an approved baseline (ALR02), unidentified or look-alike servers (ALR03), tool definitions that contain instruction-like content (ALR04) secret-like values crossing the tool boundary (ALR10), instruction-like content in tool results (ALR05), package installs asked for through tool arguments (ALR16) and URL or path arguments that leave the tool's scope (ALR17).
 3. **Tamper-evident ledger (preview):** seals that record in a hash chain, so an edited, deleted or rebuilt log shows up when you verify it.
 
 Everything runs on your machine and nothing is uploaded. The only network use is the opt-in `--dependencies` audit. AgentLatch reports findings and never blocks a tool call, and a clean result is not a security guarantee.
@@ -228,6 +228,8 @@ pre-commit run agent-latch --all-files
 **What it does:** `agent-latch-runtime` sits between an AI agent and an MCP server and records what the agent asks its tools to do and what comes back. It is a **preview and monitor only**: it never blocks a call. It runs preview gates: ALR02, which compares each complete tool list with a baseline you approved and reports changed, added or removed tools (it cannot compare without one and says so); ALR03, which reports a finding when a server does not identify itself, changes identity or impersonates a known server; ALR04, which reports a finding when a tool definition contains instruction-like content, and ALR10, which reports a secret-like value sent to a tool or returned into the model's context (the logs hold only `[REDACTED]`; the finding points at the masked spot). Secrets are masked by pattern in the logs, which can miss unusual formats, so treat the log files as sensitive. Try `agent-latch-runtime demo --scenario secret-leak` to see the ALR10 checks fire on fake credentials.
 
 ![Runtime monitor: the agent talks to the MCP server through the agent-latch-runtime proxy, which passes every message through unchanged and writes masked logs. import-logs joins them into events and findings, and agent-latch --runtime-result prints the report.](docs/assets/diagrams/runtime-monitor.svg)
+
+**Claude Code or Cursor:** `agent-latch init claude-code` or `agent-latch init cursor` puts the proxy in front of the app's MCP servers, after showing the change and asking ([details](https://github.com/AgentLatch/agent-latch/blob/main/docs/client-setup.md)). It is newer than v0.6.0.
 
 **Run it:** try it with a bundled synthetic server, no setup:
 
@@ -494,6 +496,10 @@ The monitor-only ALR17 runtime detectors (they read tool-call arguments from the
 
 Every rule belongs to one **gate**: the security outcome it checks, such as `ALR09` Human approval for sensitive actions. Reports show a rule with its gate, for example `AG006 (ALR09)`. SARIF and JSON keep the full rule ID (`AGENTLATCH-AG006`), and suppressions accept either form. [docs/GATES.md](https://github.com/AgentLatch/agent-latch/blob/main/docs/GATES.md) lists every gate, its detectors (static rules and runtime checks such as ALR04), and how it maps to OWASP and the EU AI Act. These mappings are informational, not a compliance claim.
 
+Other runtime checks: `ALR02-001`–`ALR02-003` (changed, added or removed tools), `ALR03-001`–`ALR03-003` (server identity), `ALR04-001`–`ALR04-009` (instructions in tool definitions), `ALR05-R01`–`ALR05-R03` (instructions in tool results), `ALR10-R01` and `ALR10-R02` (secrets sent to or returned by a tool), `ALR15-R01` and `ALR15-R02` (audit trail) and `ALR16-001`–`ALR16-004` (package installs).
+
+The scanner also reads skill and agent instruction files (`SKILL.md`, `CLAUDE.md`, `AGENTS.md`, editor rule files): see [skill scanning](https://github.com/AgentLatch/agent-latch/blob/main/docs/skill-scanning.md). `--exclude` and `--ignore-file` are your own suppressions and always apply.
+
 ## OWASP Agentic Top 10 coverage
 
 How the scanner's rules map to the [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/). This table is the static scanner. The runtime gates also cite categories on a finding (ALR03: ASI02, ASI03, ASI04 and ASI07; ALR04: ASI01, ASI02 and ASI04; ALR10: ASI03; ALR17: ASI02 and ASI03). That does not add a scanner check.
@@ -527,6 +533,14 @@ Every scan report ends with the same ASI01–ASI10 summary and marks the uncover
 | [Audit ledger](https://github.com/AgentLatch/agent-latch/blob/main/docs/ledger.md) | Making the runtime log tamper-evident: the hash chain, anchors, the six verdicts, and what it cannot catch. Then [setup](https://github.com/AgentLatch/agent-latch/blob/main/docs/ledger-setup.md), [reference](https://github.com/AgentLatch/agent-latch/blob/main/docs/ledger-reference.md) and [operations](https://github.com/AgentLatch/agent-latch/blob/main/docs/ledger-operations.md) |
 | [Vulnerable example](https://github.com/AgentLatch/agent-latch/tree/main/examples/vulnerable-agent) | A demo project and the findings it should produce |
 | [Runtime proxy for MCP (preview)](https://github.com/AgentLatch/agent-latch/blob/main/docs/runtime.md) | Install, connecting an app, what is recorded, `import-logs` and `demo`, limits. Optional local SQLite: [Store events in SQLite](https://github.com/AgentLatch/agent-latch/blob/main/docs/runtime.md#store-events-in-sqlite) |
+| [Client setup](https://github.com/AgentLatch/agent-latch/blob/main/docs/client-setup.md) | `agent-latch init claude-code` or `cursor`: put the runtime proxy in front of an app's MCP servers, with a preview and a backup |
+| [Skill scanning](https://github.com/AgentLatch/agent-latch/blob/main/docs/skill-scanning.md) | Which skill and instruction files are checked, and for what |
+| Client guides | [Claude Desktop](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/claude-desktop.md), [Cursor](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/cursor.md), [VS Code with Copilot](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/vscode-copilot.md), [Antigravity](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/antigravity.md), [ChatGPT](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/chatgpt.md) |
+| [Gate plugins](https://github.com/AgentLatch/agent-latch/blob/main/docs/gate-plugins.md) | Runtime gates from another package: `agent-latch-runtime gates`, `import-logs --no-plugin-gates` |
+| [Connectors](https://github.com/AgentLatch/agent-latch/blob/main/docs/connectors.md) | Sending events elsewhere with `import-logs --connector` (partly implemented; no connector package ships yet) |
+| [Connector licensing](https://github.com/AgentLatch/agent-latch/blob/main/docs/connector-licensing.md) | Design for paid connector packages; not implemented |
+| [Read-only audit access](https://github.com/AgentLatch/agent-latch/blob/main/docs/runtime.md#keep-the-event-store-tamper-evident) | `agent-latch-runtime audit-tool`: let an agent query the event store without holding the file |
+| [Organization profile](https://github.com/AgentLatch/agent-latch/blob/main/docs/github-organization-profile.md) | Text for the GitHub organization page |
 | [MCP gateway](https://github.com/AgentLatch/agent-latch/blob/main/mcp-server/README.md) | A local MCP gateway for running agents against real tools, with [step-by-step setup](https://github.com/AgentLatch/agent-latch/blob/main/mcp-server/SETUP.md) for Claude Code, Claude Desktop, Cursor, Codex CLI, and HTTP clients, and [live runs through the runtime proxy](https://github.com/AgentLatch/agent-latch/blob/main/mcp-server/SETUP.md#part-4-watch-a-live-agent-run-with-agentlatch) |
 
 ## Why AgentLatch?
