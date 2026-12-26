@@ -113,7 +113,7 @@ New to Docker? The [setup guide](https://github.com/AgentLatch/agent-latch/blob/
 
 ## 1. Static scan (local)
 
-**What it does:** reads the files of an agent project (Python code, prompts, YAML, manifests) and reports risky patterns. It never imports or runs the code it checks. No configuration or manifest is needed: every folder and text file is scanned.
+**What it does:** reads the files of an agent project (Python code, prompts, YAML, manifests, and JavaScript/TypeScript MCP servers with the `[js]` extra) and reports risky patterns. It never imports or runs the code it checks. No configuration or manifest is needed: every folder and text file is scanned.
 
 ![The scan, end to end: source files are parsed and never run, checked by static rules and taint analysis, mapped to OWASP Agentic categories ASI01 to ASI10, and reported as text, JSON or SARIF.](docs/assets/diagrams/scan-flow.svg)
 
@@ -476,6 +476,14 @@ sequenceDiagram
 | `ALR14-S03` | `ALR14` | Agent installs packages at runtime | ASI10 Rogue Agents |
 | `ALR17-S01` | `ALR17` | Model-exposed tool fetches a URL taken from its arguments with no host allowlist or private-address check (SSRF) | ASI02 Tool Misuse and Exploitation; ASI03 |
 | `ALR17-S02` | `ALR17` | Model-exposed tool opens a path taken from its arguments with no containment check (path traversal) | ASI02 Tool Misuse and Exploitation; ASI03 |
+| `ALR04-S01` | `ALR04` | JavaScript/TypeScript MCP tool or parameter description that reads as instructions to the model | ASI01 Agent Goal Hijack; ASI02; ASI04 |
+| `ALR06-S03` | `ALR06` | JavaScript/TypeScript `eval`, `new Function` or `vm` run on a value that is not a literal | ASI05 Unexpected Code Execution (RCE); ASI02 |
+| `ALR06-S04` | `ALR06` | JavaScript/TypeScript command run through a shell with a value that is not a literal | ASI05 Unexpected Code Execution (RCE); ASI02 |
+| `ALR12-S02` | `ALR12` | TLS certificate checks switched off in JavaScript/TypeScript | ASI02 Tool Misuse and Exploitation |
+| `ALR17-S03` | `ALR17` | JavaScript/TypeScript MCP tool fetches a URL taken from its arguments with no host check | ASI02 Tool Misuse and Exploitation; ASI03 |
+| `ALR17-S04` | `ALR17` | JavaScript/TypeScript MCP tool opens a path taken from its arguments with no containment check | ASI02 Tool Misuse and Exploitation; ASI03 |
+
+With `[js]`, these rules also run on JavaScript and TypeScript: `PRM001`, `PRM002`, `ALR01-S01`, `AG004`, `AG006`, `AG007`, `ALR03-S01`, `ALR06-S01`, `ALR07-S01`, `ALR08-S01`, `ALR08-S02`, `ALR12-S01`, `ALR14-S01`, `ALR14-S02`, `ALR14-S03`. JavaScript and TypeScript checks need `agentlatch-security[js]` and are newer than v0.6.0: see [JavaScript scanning](https://github.com/AgentLatch/agent-latch/blob/main/docs/js-scanning.md).
 
 Rule behavior and known blind spots are documented in [docs/RULES.md](https://github.com/AgentLatch/agent-latch/blob/main/docs/RULES.md).
 
@@ -506,11 +514,11 @@ How the scanner's rules map to the [OWASP Top 10 for Agentic Applications 2026](
 
 | ID | Category | Coverage | Rules |
 |---|---|---|---|
-| ASI01 | Agent Goal Hijack | ✅ checks | `AG003`, `PRM001`, `PRM002`, `ALR01-S01` |
-| ASI02 | Tool Misuse and Exploitation | ✅ checks | `PY001`–`PY003`, `AG001`, `AG002`, `AG004`–`AG006`, `MAN001`–`MAN003`, `ALR06-S02`, `ALR07-S01`, `ALR12-S01`, `ALR17-S01`, `ALR17-S02` |
-| ASI03 | Identity and Privilege Abuse | ✅ checks | `AG001`, `AG004`, `AG005`, `SEC001`, `MAN001`–`MAN003`, `ALR03-S01`, `ALR10-S01`, `ALR10-S02`, `ALR17-S01`, `ALR17-S02` |
-| ASI04 | Agentic Supply Chain Vulnerabilities | ✅ checks | `SEC001`, `DEP001`, `ALR10-S01`, `ALR10-S02`, `ALR11-S01`, `ALR11-S02` |
-| ASI05 | Unexpected Code Execution (RCE) | ✅ checks | `PY001`, `PY002`, `AG002`, `AG004`–`AG006`, `MAN001`, `ALR06-S01`, `ALR06-S02`, `ALR07-S01` |
+| ASI01 | Agent Goal Hijack | ✅ checks | `AG003`, `PRM001`, `PRM002`, `ALR01-S01`, `ALR04-S01` |
+| ASI02 | Tool Misuse and Exploitation | ✅ checks | `PY001`–`PY003`, `AG001`, `AG002`, `AG004`–`AG006`, `MAN001`–`MAN003`, `ALR04-S01`, `ALR06-S02`–`ALR06-S04`, `ALR07-S01`, `ALR12-S01`, `ALR12-S02`, `ALR17-S01`–`ALR17-S04` |
+| ASI03 | Identity and Privilege Abuse | ✅ checks | `AG001`, `AG004`, `AG005`, `SEC001`, `MAN001`–`MAN003`, `ALR03-S01`, `ALR10-S01`, `ALR10-S02`, `ALR17-S01`–`ALR17-S04` |
+| ASI04 | Agentic Supply Chain Vulnerabilities | ✅ checks | `SEC001`, `DEP001`, `ALR10-S01`, `ALR10-S02`, `ALR11-S01`, `ALR11-S02`, `ALR04-S01` |
+| ASI05 | Unexpected Code Execution (RCE) | ✅ checks | `PY001`, `PY002`, `AG002`, `AG004`–`AG006`, `MAN001`, `ALR06-S01`–`ALR06-S04`, `ALR07-S01` |
 | ASI06 | Memory & Context Poisoning | 🟨 partial | `ALR13-S01`, `ALR13-S02` |
 | ASI07 | Insecure Inter-Agent Communication | 🟨 partial | `ALR03-S01`, `ALR12-S01` |
 | ASI08 | Cascading Failures | 🟨 partial | `AG007`, `ALR08-S01`, `ALR08-S02` |
@@ -534,6 +542,7 @@ Every scan report ends with the same ASI01–ASI10 summary and marks the uncover
 | [Vulnerable example](https://github.com/AgentLatch/agent-latch/tree/main/examples/vulnerable-agent) | A demo project and the findings it should produce |
 | [Runtime proxy for MCP (preview)](https://github.com/AgentLatch/agent-latch/blob/main/docs/runtime.md) | Install, connecting an app, what is recorded, `import-logs` and `demo`, limits. Optional local SQLite: [Store events in SQLite](https://github.com/AgentLatch/agent-latch/blob/main/docs/runtime.md#store-events-in-sqlite) |
 | [Client setup](https://github.com/AgentLatch/agent-latch/blob/main/docs/client-setup.md) | `agent-latch init claude-code` or `cursor`: put the runtime proxy in front of an app's MCP servers, with a preview and a backup |
+| [JavaScript scanning](https://github.com/AgentLatch/agent-latch/blob/main/docs/js-scanning.md) | Checks for JavaScript and TypeScript MCP servers, the `[js]` extra, and blind spots |
 | [Skill scanning](https://github.com/AgentLatch/agent-latch/blob/main/docs/skill-scanning.md) | Which skill and instruction files are checked, and for what |
 | Client guides | [Claude Desktop](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/claude-desktop.md), [Cursor](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/cursor.md), [VS Code with Copilot](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/vscode-copilot.md), [Antigravity](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/antigravity.md), [ChatGPT](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/chatgpt.md) |
 | [Gate plugins](https://github.com/AgentLatch/agent-latch/blob/main/docs/gate-plugins.md) | Runtime gates from another package: `agent-latch-runtime gates`, `import-logs --no-plugin-gates` |
@@ -567,7 +576,7 @@ These layers will remain clearly distinguished: detecting a risky pattern is not
 
 ## Important limitations
 
-- Rules are static heuristics: aliases, wrappers, dynamic imports, generated code, non-Python languages, and runtime behavior can be missed.
+- Rules are static heuristics: aliases, wrappers, dynamic imports, generated code, languages other than Python and JavaScript/TypeScript, and runtime behavior can be missed. Some rules, such as memory poisoning, are still Python only for JavaScript/TypeScript projects.
 - Findings can be false positives. A code-pattern match is not proof that an attacker can exploit it.
 - No findings does not mean the agent is secure. Prompt checks cover prompts found in Python code, YAML, prompt template files, and agent manifests, plus web/tool content flowing into LLM messages in Python code. The scanner does not inspect model behavior, deployment configuration, or complete transitive dependency state.
 - Manifest checks read what the manifest declares; they do not verify that your code enforces it. Source checks always run, and a manifest can only add findings.
@@ -595,7 +604,7 @@ It detects three static signals: instruction-override phrases such as "ignore al
 
 ### Which AI agent frameworks does it support?
 
-The source rules work on any Python code. Framework-specific checks cover CrewAI delegation, LangChain's dataframe agent and web/search tools (Tavily, DuckDuckGo, WebBaseLoader, and others), data flowing through LangGraph state, and Claude Agent SDK permissions (`permission_mode`, `can_use_tool` callbacks that always allow, wide `allowed_tools` entries). Manifest and prompt checks are framework-agnostic. JavaScript and TypeScript agents are not scanned yet. The runtime proxy works with any agent or app that talks to MCP servers, whatever language it is written in.
+The source rules work on any Python code. JavaScript/TypeScript MCP servers get most of them with the `[js]` extra. Framework-specific checks cover CrewAI delegation, LangChain's dataframe agent and web/search tools (Tavily, DuckDuckGo, WebBaseLoader, and others), data flowing through LangGraph state, and Claude Agent SDK permissions (`permission_mode`, `can_use_tool` callbacks that always allow, wide `allowed_tools` entries). Manifest and prompt checks are framework-agnostic. JavaScript and TypeScript agents are not scanned yet. The runtime proxy works with any agent or app that talks to MCP servers, whatever language it is written in.
 
 ### How do I check AI agent security in CI or GitHub Actions?
 

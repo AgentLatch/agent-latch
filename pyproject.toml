@@ -53,10 +53,16 @@ agent-latch = "agent_latch.cli:main"
 agent-latch-runtime = "agent_latch.runtime.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=9,<10", "ruff>=0.8,<1"]
+dev = ["pytest>=9,<10", "ruff>=0.8,<1", "agentlatch-security[js]"]
 audit = ["pip-audit>=2.10,<3"]
 # Runtime checks for MCP tool traffic. Same pin as mcp-server/requirements.txt.
 runtime = ["fastmcp==4.1.4"]
+# JavaScript/TypeScript checks. Without it those files get the secret checks only.
+js = [
+    "tree-sitter>=0.25,<0.28",
+    "tree-sitter-javascript>=0.25,<0.26",
+    "tree-sitter-typescript>=0.23.2,<0.24",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

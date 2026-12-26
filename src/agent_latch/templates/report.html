@@ -827,7 +827,15 @@ footer a:hover { color: var(--paper); }
     var c = staticReport.scan_coverage;
     var files = details("Files scanned", c.files_read + " of " + c.files_seen + " read" + (c.complete ? "" : " · gaps"), false, c.complete ? "st-no_findings" : "st-inconclusive");
     add(files, "p", "", c.files_read + " of " + c.files_seen + " files read: " + c.python_files + " Python, " +
-      c.yaml_files + " YAML, " + c.prompt_files + " prompt files.");
+      c.yaml_files + " YAML, " + c.prompt_files + " prompt, " + (c.javascript_files || 0) + " JavaScript/TypeScript files.");
+    if (c.javascript_not_checked) {
+      add(files, "p", "t-medium", plural(c.javascript_not_checked, "JavaScript/TypeScript file") + " got the secret checks only, because agentlatch-security[js] is not installed.");
+    }
+    var js = c.javascript_unparsed || {};
+    if (js.count) {
+      add(files, "p", "t-medium", plural(js.count, "JavaScript/TypeScript file") + " could only be partly parsed.");
+      pathList(files, "JavaScript/TypeScript files partly analysed", list(js.paths), js.count);
+    }
     var dirs = c.unreadable_directories || {};
     if (dirs.count) {
       add(files, "p", "t-medium", plural(dirs.count, "folder") + " could not be listed (permission or I/O error), so nothing below them was read.");
