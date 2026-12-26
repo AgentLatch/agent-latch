@@ -12,14 +12,21 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/AgentLatch/agent-latch/blob/main/LICENSE)
 [![Demo video](https://img.shields.io/badge/Demo-YouTube-red?logo=youtube)](https://youtu.be/4FrRWlApDpo)
 
-**Find selected security risks in AI-agent projects before you run them, and see what your agent does with its MCP tools while it runs.** AgentLatch is an open-source, local-first AI agent security toolkit with two parts:
+**Find selected security risks in AI-agent projects before you run them, and see what your agent does with its MCP tools while it runs.** AgentLatch is open source and runs on your machine.
 
-- **Static scanner** (`agent-latch scan`): checks Python agent code, agent manifests (tools, permissions, authentication) and prompt templates, optionally audits pinned Python dependencies, and reports evidence in your terminal, JSON or SARIF. Run it from the command line, as a pre-commit hook or as a GitHub Action.
-- **Runtime proxy for MCP, preview** (`agent-latch-runtime`): sits between an AI agent and a Model Context Protocol (MCP) server and records every tool list, tool call, result and prompt, with secrets masked. Monitor only: it never blocks or changes traffic.
+## Try it
+
+```sh
+pipx install agentlatch-security
+agent-latch demo          # scans a built-in insecure example agent
+agent-latch scan .        # then scan your own project
+```
+
+Needs Python 3.11+. `demo` is newer than v0.6.0; until the next release, install from this repository to use it. [What the demo does](https://github.com/AgentLatch/agent-latch/blob/main/docs/demo.md).
 
 ![Example AgentLatch scan showing detected security findings](https://raw.githubusercontent.com/AgentLatch/agent-latch/main/docs/assets/gent-latch-scan-example.png)
 
-> **Project status: early proof of concept.** AgentLatch is not a complete vulnerability scanner, runtime protection system, security score, or certification. A clean scan means only that the enabled checks did not report a finding. The runtime proxy records traffic and runs five preview gates: ALR02 on changes to the advertised tool list against an approved baseline, ALR03 on the connection handshake, ALR04 on MCP tool definitions, ALR05 on MCP tool results and ALR10 on secret-like values crossing the tool boundary. `proxy` only records; `import-logs` runs the gates on those records and writes the findings. They report findings and do not block calls.
+> **Project status: early proof of concept.** AgentLatch is not a complete vulnerability scanner, runtime protection system, security score or certification. A clean scan means only that the enabled checks did not report a finding. The runtime monitor records and reports, and never blocks. See [Important limitations](#important-limitations).
 
 ## What AgentLatch does so far
 
@@ -45,6 +52,7 @@ Every section below follows the same four steps: what it does, **Run it** (copy-
 
 ## Contents
 
+- [Try it](#try-it)
 - [What AgentLatch does so far](#what-agentlatch-does-so-far)
 - [Install once](#install-once)
 - [1. Static scan (local)](#1-static-scan-local)
