@@ -179,6 +179,8 @@ agent-latch [scan] [path] [options]
 | `--fail-on {none,low,medium,high,critical}` | Exit 1 when a finding at or above this severity exists. Default: `none`. |
 | `-V`, `--version` | Print the version. |
 
+To report only the findings in files your branch changed, use `--changed-from origin/main` ([pull request scanning](pr-scanning.md)).
+
 ## Ignoring false positives and known findings
 
 Test fixtures, demos, and vendored code often contain risky patterns on purpose, and heuristics sometimes flag safe code. Record accepted findings instead of turning rules off everywhere. Every report states how many findings were suppressed, so nothing disappears silently.

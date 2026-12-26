@@ -61,6 +61,16 @@
       "type": "integer",
       "minimum": 0
     },
+    "changed_from": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "hidden_unchanged": {
+      "type": "integer",
+      "minimum": 0
+    },
     "dependency_audit": {
       "type": [
         "object",

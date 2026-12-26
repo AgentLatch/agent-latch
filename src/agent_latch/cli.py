@@ -18,12 +18,14 @@ from rich_argparse import RawDescriptionRichHelpFormatter
 from agent_latch import __version__
 from agent_latch.assessment import build_assessment, run_result
 from agent_latch.catalog import display_id
+from agent_latch.changed import ChangedFilesError, split_unchanged
 from agent_latch.demo import default_demo_dir, write_demo_project
 from agent_latch.findings import dedupe
 from agent_latch.html_report import default_path, render_html, shareable, write_html
 from agent_latch.manifest import ManifestError, find_manifest, scan_manifest
 from agent_latch.owasp import OWASP_AGENTIC_TITLE, category_label, coverage, coverage_status
 from agent_latch.report import (
+    changed_from_line,
     escape_surrogates,
     finding_dict,
     json_report,
@@ -61,6 +63,7 @@ _EPILOG = """\
   [cyan]agent-latch scan ./my-agent --fail-on high[/cyan]         fail CI on high-severity findings
   [cyan]agent-latch scan . --project-ignores[/cyan]               your own repo: apply its .agent-latch-ignore
   [cyan]agent-latch scan . --min-severity medium[/cyan]           hide low and info findings
+  [cyan]agent-latch scan . --changed-from main[/cyan]             report only files changed since main
   [cyan]agent-latch scan --format sarif --output results.sarif[/cyan]
   [cyan]agent-latch --interactive[/cyan]                          guided scan
   [cyan]agent-latch --runtime-result[/cyan]                       print the runtime gate report
@@ -126,6 +129,15 @@ def build_parser() -> argparse.ArgumentParser:
             "Apply suppressions from the scanned project itself (.agent-latch-ignore, pyproject excludes, "
             "inline ignore comments). Off by default, because the project's author controls them; "
             "use only for code you trust. --exclude and --ignore-file always apply"
+        ),
+    )
+    checks.add_argument(
+        "--changed-from",
+        metavar="REF",
+        help=(
+            "Report only findings in files that differ from where this branch left the Git ref REF"
+            " (for example origin/main), including uncommitted and new files. The whole project is"
+            " still scanned, hidden findings are counted, and --fail-on applies to what is shown"
         ),
     )
     checks.add_argument(
@@ -344,6 +356,8 @@ def _render_scan(
     min_severity: str = "info",
     hidden: int = 0,
     scan_coverage: ScanCoverage | None = None,
+    changed_from: str | None = None,
+    hidden_unchanged: int = 0,
 ) -> None:
     target_message = Text("Target: ", style="bold")
     target_message.append(str(target))
@@ -365,6 +379,8 @@ def _render_scan(
         console.print(f"[dim]{suppressed} finding(s) suppressed by ignore rules or inline comments.[/dim]")
     if hidden:
         console.print(f"[dim]{hidden} finding(s) below --min-severity {min_severity} not shown.[/dim]")
+    if changed_from is not None:
+        console.print(Text(changed_from_line(changed_from, hidden_unchanged), style="yellow"))
     _render_findings(console, findings)
     _render_scan_coverage(console, scan_coverage)
 
@@ -504,6 +520,8 @@ class StaticScan:
     min_severity: str
     # What ``--min-severity`` left out: the gate rollup still counts it.
     hidden_findings: list[Finding]
+    changed_from: str | None = None
+    hidden_unchanged: int = 0
 
     @property
     def manifest_text(self) -> str | None:
@@ -524,6 +542,8 @@ class StaticScan:
             "min_severity": self.shown_min,
             "hidden": self.hidden,
             "scan_coverage": self.scan_coverage,
+            "changed_from": self.changed_from,
+            "hidden_unchanged": self.hidden_unchanged,
         }
 
 
@@ -581,7 +601,14 @@ def run_static_scan(args: argparse.Namespace) -> StaticScan | int:
         return 2
     base = target if target.is_dir() else target.parent
     findings, suppressed = filter_findings(findings, base, ignore_rules, inline=args.project_ignores)
-    kept, hidden = filter_min_severity(findings, args.min_severity)
+    reported, unchanged = findings, []
+    if args.changed_from is not None:
+        try:
+            reported, unchanged = split_unchanged(findings, base, args.changed_from)
+        except ChangedFilesError as exc:
+            print(f"Error: --changed-from: {exc}", file=sys.stderr)
+            return 2
+    kept, hidden = filter_min_severity(reported, args.min_severity)
     shown = {id(finding) for finding in kept}
     if not args.project_ignores and ignore_file is None and (base / IGNORE_FILE).is_file():
         print(
@@ -599,6 +626,8 @@ def run_static_scan(args: argparse.Namespace) -> StaticScan | int:
         hidden=hidden,
         min_severity=args.min_severity,
         hidden_findings=[finding for finding in findings if id(finding) not in shown],
+        changed_from=args.changed_from,
+        hidden_unchanged=len(unchanged),
     )
 
 
@@ -608,6 +637,7 @@ def _show_static_text(args: argparse.Namespace, scan: StaticScan) -> None:
         _render_scan(
             Console(), scan.findings, scan.target, scan.manifest, scan.dependency_manifests,
             scan.suppressed, args.min_severity, scan.hidden, scan.scan_coverage,
+            scan.changed_from, scan.hidden_unchanged,
         )
     else:
         print(text_report(**scan.report_kwargs()))
@@ -904,6 +934,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.database is not None and args.runtime_result is None:
         print("Error: --database needs --runtime-result", file=sys.stderr)
+        return 2
+    if args.changed_from is not None and (
+        args.interactive or (args.runtime_result is not None and not explicit_scan)
+    ):
+        print("Error: --changed-from needs a static scan without --interactive", file=sys.stderr)
         return 2
     if args.runtime_result is not None:
         if args.ledger_rows < 0:

@@ -47,7 +47,7 @@ _AUDIT_GATE = "ALR15"
 _UNSEALED_RULE = "ALR15-R02"
 _UNLISTED = "_below_min_severity"  # marks a hidden finding inside the rollup; never written out
 _UNATTRIBUTED = (
-    "Findings below --min-severity were left out, and the gates they belong to are not known."
+    "Findings were left out of the report, and the gates they belong to are not known."
 )
 # Which sides each catalog gate has a detector on, worked out once.
 _HAS_STATIC = {g.id: any(d.mode in _STATIC_MODES for d in detectors_for(g.id)) for g in GATES}
@@ -67,9 +67,9 @@ def _side(state: str, findings: list[Mapping[str, Any]], detail: str = "", *,
     """``finding_count`` is the rows listed for this gate, plus ``extra`` verdicts that are not
     rows (a failed audit trail); ``max_severity`` comes from the rows only. Rows that
     ``--min-severity`` left out of the report are counted, and ``detail`` says how many."""
-    unlisted = sum(1 for item in findings if item.get(_UNLISTED))
+    unlisted = [item[_UNLISTED] for item in findings if item.get(_UNLISTED)]
     if unlisted:
-        detail = f"{detail} {unlisted} below --min-severity, not listed.".strip()
+        detail = f"{detail} {len(unlisted)} {unlisted[0]}, not listed.".strip()
     severities = [str(item.get("severity") or "unknown") for item in findings]
     worst = min(severities, key=lambda s: SEVERITY_ORDER.get(s, 5)) if severities else None
     return {
@@ -99,12 +99,16 @@ def _by_gate(findings: Iterable[Mapping[str, Any]]) -> dict[str, list[Mapping[st
 
 def _with_hidden(report: Mapping[str, Any] | None,
                  hidden: Iterable[Mapping[str, Any]]) -> tuple[list[Mapping[str, Any]], bool]:
-    """The report's findings plus the ones ``--min-severity`` hid, and whether the report hid
-    more than ``hidden`` accounts for (then a gate without findings cannot be called clean)."""
+    """The report's findings plus the ones ``--min-severity`` or ``--changed-from`` hid, and
+    whether the report hid more than ``hidden`` accounts for (then a gate without findings cannot be called clean)."""
     if report is None:
         return [], False
-    marked = [{**item, _UNLISTED: True} for item in hidden]
-    missing = int(report.get("hidden_below_min_severity") or 0) > len(marked)
+    why = "below --min-severity"
+    if report.get("changed_from") is not None:
+        why = "hidden by --changed-from or --min-severity"
+    marked = [{**item, _UNLISTED: why} for item in hidden]
+    hid = int(report.get("hidden_below_min_severity") or 0) + int(report.get("hidden_unchanged") or 0)
+    missing = hid > len(marked)
     return [*(report.get("findings") or []), *marked], missing
 
 
