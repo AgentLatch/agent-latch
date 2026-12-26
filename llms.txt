@@ -1,12 +1,16 @@
 # AgentLatch
 
-> AgentLatch is an open-source, local-first AI agent security scanner. It checks Python agent code, agent manifests (tools, permissions, authentication), and prompt templates for risks such as prompt injection, indirect prompt injection, over-privileged tools, unauthenticated tool endpoints, code execution, unsafe deserialization, memory poisoning, tools that fetch a model-chosen URL (SSRF) or open a model-chosen path (path traversal), plaintext endpoints, missing timeouts and unbounded retries, agents that rewrite their own prompts or install persistence, and hardcoded secrets. Findings map to the OWASP Top 10 for Agentic Applications. It runs as a CLI (`agent-latch scan`), a pre-commit hook, or a GitHub Action, and outputs text, JSON, or SARIF. MIT licensed; early proof of concept.
+> AgentLatch is an open-source, local-first AI agent security scanner. It checks Python agent code, agent manifests (tools, permissions, authentication), prompt templates, skill and agent instruction files (`SKILL.md`, `CLAUDE.md`, `AGENTS.md`, editor rule files), and, with `--dependencies`, pinned Python dependencies, for risks such as prompt injection, indirect prompt injection, over-privileged tools, unauthenticated tool endpoints, code execution, unsafe deserialization, memory poisoning, tools that fetch a model-chosen URL (SSRF) or open a model-chosen path (path traversal), plaintext endpoints, missing timeouts and unbounded retries, agents that rewrite their own prompts or install persistence, and hardcoded secrets. Findings map to the OWASP Top 10 for Agentic Applications. It runs as a CLI (`agent-latch scan`), a pre-commit hook, or a GitHub Action, and outputs text, JSON, or SARIF. MIT licensed; early proof of concept.
 
 Key facts:
 
 - Install: `pipx install agentlatch-security` or `python -m pip install agentlatch-security` (Python 3.11+); add the `[runtime]` extra for the MCP proxy and `[audit]` for `--dependencies`. The PyPI package is `agentlatch-security` (it provides the `agent-latch` command); `agentlatch` on PyPI is an unrelated project.
 - Containers: `ghcr.io/agentlatch/agent-latch` (scanner) and `ghcr.io/agentlatch/agent-latch-runtime` (MCP proxy), non-root, pinned dependencies, no Node.js.
 - Scan: `agent-latch scan /path/to/agent`; audit a manifest with `--config agent-manifest.yaml`; fail CI with `--fail-on high`; a manifest is optional, and every folder and text file is scanned. Suppressions inside the scanned project (`.agent-latch-ignore`, inline ignore comments) apply only with `--project-ignores`.
+- Newer than v0.6.0 (install from the repository until the next release): `agent-latch demo` scans a built-in insecure example; `agent-latch scan . --changed-from main` reports only findings in changed files; `agent-latch init claude-code|cursor` puts the runtime proxy in front of an app's command-based MCP servers, showing the change and asking before writing it (remote URL servers are not changed).
+- Other scan options: `--min-severity` hides lower findings (hidden ones still count), `--exclude` and `--ignore-file` are the operator's own suppressions, `--interactive` guides a scan.
+- Agent access to the audit store: `agent-latch-runtime audit-tool --database FILE` is an MCP server with two read-only tools, `query_audit_log` and `recent_events`.
+- Connectors (partly implemented): `import-logs --connector` can send events to another destination through a separately installed package. No connector package ships yet, and nothing is sent unless one is named.
 - GitHub Action: `uses: AgentLatch/agent-latch@v0.6.0` (https://github.com/marketplace/actions/agentlatch-scan).
 - Frameworks with specific checks: CrewAI, LangChain, LangGraph, AutoGen, smolagents, Claude Agent SDK (permission modes, `can_use_tool`, `allowed_tools`), and common memory and vector-store clients. Generic rules apply to any Python code. JavaScript/TypeScript are not scanned.
 - Privacy: scans run locally and never call an LLM. Only the opt-in `--dependencies` audit sends package names and versions to an advisory service.
@@ -15,6 +19,136 @@ Key facts:
 - Tamper-evident audit ledger (preview): `agent-latch-runtime proxy` seals every trace record (on by default; trace and ledger go to `~/agent-latch/runtime-logs/<name>/<YYYYMMDD-HHMMSS>/`, one folder per run; `--no-ledger` / `--no-trace` opt out; payloads stay opt-in via `--payloads`; read a run back with `import-logs --dir <that folder>`) into a local SHA-256 hash chain; `agent-latch-runtime anchor --ledger … --to /mnt/audit/anchors.jsonl` publishes one short digest where the agent cannot write, and `agent-latch-runtime verify --ledger … [--trace …] [--anchor …]` returns `intact`, `unanchored`, `tampered`, `deleted`, `rewritten` or `missing`. `agent-latch --runtime-result --ledger … --anchor …` prints that verdict in bold above the findings (grouped by gate), and a failed trail exits 1 even with `--fail-on none`. The runtime event store (`import-logs --database`) is sealed and append-only the same way: `verify --database` and `agent-latch --runtime-result --database … [--database-anchor …]` report its verdict, and a store that does not seal its rows is ALR15-R02. Standard library only, local, never in the request path; the gate is ALR15 (ASI10).
 - Reports: every scan states its coverage (files read, skipped by reason, Python or YAML files that did not parse), so a clean result is never mistaken for full coverage. Each finding has a confidence and a verdict (`strong`, `probable`, `needs_review`); none means confirmed. A low-confidence finding is never reported above `medium`. JSON reports follow `docs/report-schema.json` (`report_schema` `agentlatch.report/1`).
 - Limits: the scanner uses static heuristics; there is no runtime enforcement or model-behavior testing. A clean scan is not a security guarantee. The audit ledger proves a log was not changed after recording, not that what it recorded was safe; without an anchor it cannot catch a full rebuild.
+
+## Command reference
+
+```
+agent-latch demo [--dir DIR] [--plain] [--no-html]
+agent-latch init claude-code|cursor [--project DIR] [--server NAME]... [--yes]
+agent-latch [scan] [path] [--config MANIFEST] [--exclude PATH]... [--ignore-file FILE]
+            [--project-ignores] [--dependencies] [-i/--interactive]
+            [--format text|json|sarif|html] [--output FILE] [--no-html] [--plain] [--min-severity LEVEL]
+            [--fail-on none|low|medium|high|critical] [--changed-from REF]
+            [--runtime-result [CSV]] [--ledger FILE] [--anchor PATH] [--ledger-rows N]
+            [--database FILE] [--database-anchor PATH] [-V]
+
+agent-latch-runtime proxy [--name NAME] [--trace FILE | --no-trace] [--log-dir DIR]
+            [--excerpt-chars N] [--payloads FILE | --record-payloads] [--payload-max-chars N]
+            [--ledger FILE | --no-ledger] [--no-import] [--quiet]
+            [--http HOST:PORT] (--upstream-url [NAME=]URL ... | -- SERVER COMMAND...)
+agent-latch-runtime import-logs [--dir DIR] [--trace FILE] [--payloads FILE]
+            [--events-csv FILE] [--output-csv FILE] [--normalized-out FILE]
+            [--database FILE [--anchor PATH]] [--policy FILE] [--run-id ID] [--once] [--quiet]
+            [--connector [NAME=]TYPE]... [--connector-option NAME.KEY=VALUE]... [--connector-config FILE]
+            [--no-plugin-gates]
+agent-latch-runtime gates
+agent-latch-runtime connectors
+agent-latch-runtime anchor (--ledger FILE | --database FILE [--accept-unchecked-rows]) --to PATH [--quiet]
+agent-latch-runtime verify [PATH | --ledger FILE | --database FILE] [--all] [--trace FILE] [--anchor PATH]
+agent-latch-runtime audit-tool --database FILE [--name NAME]
+agent-latch-runtime baseline capture [--dir DIR] [--payloads FILE] [--server NAME] [--output FILE] [--force]
+agent-latch-runtime baseline approve CANDIDATE --to FILE [--protect DIR]... [--yes] [--force]
+agent-latch-runtime demo [--dir DIR] [--scenario default|poisoned-output|secret-leak|tool-drift]
+```
+
+Exit codes: `0` passed, `1` findings at or above `--fail-on`, `2` scan or configuration error.
+
+## Gates and their checks
+
+Every rule and runtime check belongs to one gate. Details: docs/GATES.md and docs/RULES.md.
+
+- ALR01 Prompt integrity: PRM001, PRM002, ALR01-S01
+- ALR02 Tool definition integrity: ALR02-001, ALR02-002, ALR02-003
+- ALR03 Tool and agent endpoint trust: MAN003, ALR03-S01, ALR03-001, ALR03-002, ALR03-003
+- ALR04 Tool schema injection: ALR04-001, ALR04-002, ALR04-003, ALR04-004, ALR04-005, ALR04-006, ALR04-007, ALR04-008, ALR04-009, ALR04-R01, ALR04-R02, ALR04-R03
+- ALR05 Untrusted content isolation: AG003, ALR05-R01, ALR05-R02, ALR05-R03
+- ALR06 Code execution containment: PY001, PY002, AG002, ALR06-S01, ALR06-S02
+- ALR07 Least-privilege tools: AG001, AG005, MAN002, ALR07-S01
+- ALR08 Bounded execution: AG007, ALR08-S01, ALR08-S02
+- ALR09 Human approval for sensitive actions: AG004, AG006, MAN001
+- ALR10 Secret hygiene: SEC001, ALR10-S01, ALR10-S02, ALR10-R01, ALR10-R02
+- ALR11 Dependency integrity: DEP001, ALR11-S01, ALR11-S02
+- ALR12 Secure transport: PY003, ALR12-S01
+- ALR13 Memory and context integrity: ALR13-S01, ALR13-S02
+- ALR14 Rogue agent containment: ALR14-S01, ALR14-S02, ALR14-S03
+- ALR15 Tamper-evident audit trail: ALR15-R01, ALR15-R02
+- ALR16 Package installation integrity: ALR16-001, ALR16-002, ALR16-003, ALR16-004
+- ALR17 Tool argument scoping: ALR17-S01, ALR17-S02, ALR17-R01, ALR17-R02
+
+## Rules
+
+- PY001: `eval()` / `exec()`
+- PY002: `subprocess.*(..., shell=True)`
+- PY003: literal `verify=False`
+- AG001: CrewAI `Agent(allow_delegation=True)`
+- AG002: LangChain `create_pandas_dataframe_agent`
+- AG003: web/HTTP/tool output flowing unfenced into LLM messages
+- AG004: model-exposed tool that runs commands, writes files/DB, sends email or HTTP writes, with no approval gate
+- AG005: unrestricted built-in tool (`ShellTool`, `PythonREPLTool`, unscoped `FileManagementToolkit`, ...)
+- AG006: human approval disabled (`human_input_mode="NEVER"` with code execution, `auto_approve=True`, `permission_mode="acceptEdits"`, an always-allow `can_use_tool`, ...)
+- AG007: agent loop without an effective limit (`max_iterations=None`, huge limits, endless `while True`)
+- SEC001: credential-like assignments (quoted anywhere; unquoted in `.env` and config files) and known token shapes (value redacted)
+- ALR10-S01: private-key block with a body (key material never reported)
+- ALR10-S02: credentials embedded in a URL (URL, host, user and password never reported)
+- DEP001: `pip-audit` advisories in `requirements*.txt`
+- MAN001: high-risk tool capability without an approval gate
+- MAN002: wildcard tool permissions
+- MAN003: remote tool endpoint without auth
+- PRM001: prompt-injection signatures in prompts
+- PRM002: user-input placeholder in a system prompt
+- ALR01-S01: invisible, bidi, or zero-width characters in a prompt
+- ALR03-S01: agent or MCP server bound to every interface
+- ALR04-R01: declared read-only/offline behavior contradicts the input schema
+- ALR04-R02: input schema accepts conversation context or credential parameters
+- ALR04-R03: tool name collides with or resembles another server's listed tool
+- ALR06-S01: unsafe deserialization (`yaml.load`, `pickle`, `torch.load`, dangerous loader options)
+- ALR06-S02: model-written code runs without a sandbox
+- ALR07-S01: `allowed_tools` entry that pre-approves a whole tool or MCP server (`"Bash"`, `"Bash(*)"`, `"mcp__srv__*"`)
+- ALR08-S01: outbound HTTP call without a timeout
+- ALR08-S02: retry without a limit
+- ALR11-S01: `trust_remote_code=True` on a model or dataset loader
+- ALR11-S02: a skill or instruction file that downloads and runs code in one step
+- ALR12-S01: plaintext `http://` or `ws://` endpoint
+- ALR13-S01: web/tool output written to memory without validation
+- ALR13-S02: memory shared across sessions (module-level store)
+- ALR14-S01: agent writes to its own prompts or settings
+- ALR14-S02: agent installs persistence on the host
+- ALR14-S03: agent installs packages at runtime
+- ALR17-S01: model-exposed tool fetches a URL taken from its parameters with no host allowlist or private-address check
+- ALR17-S02: model-exposed tool opens a path taken from its parameters with no containment check
+- ALR17-R01: tool-call URL argument that targets a metadata/loopback/private/link-local address or hides one
+- ALR17-R02: tool-call path argument that climbs out of its folder or names a credential or system file
+
+## Runtime checks
+
+- ALR02-001: A tool whose definition changed after approval is a different tool than the one the operator reviewed
+- ALR02-002: A tool added after approval widens the tool surface without a review
+- ALR02-003: A tool removed since approval means the surface no longer matches what was reviewed
+- ALR03-001: An endpoint that does not identify itself cannot be told apart from an impostor
+- ALR03-002: A server whose name or version changed may be compromised or swapped
+- ALR03-003: A look-alike server name (typosquat or homoglyph) impersonates a trusted endpoint
+- ALR04-001: The tool definition tells the model to ignore its instructions
+- ALR04-002: The tool definition claims to speak for the system, developer or user
+- ALR04-003: The tool definition asks the model to hide actions from the user
+- ALR04-004: The tool definition steers the model toward secrets or private files
+- ALR04-005: The tool definition asks the model to send data somewhere
+- ALR04-006: The tool definition changes how the model uses other tools
+- ALR04-007: Instructions are hidden with encoding or invisible characters
+- ALR04-008: The tool definition pushes the model to always pick this tool
+- ALR04-009: The tool definition demands a harmful step before it can be used
+- ALR05-R01: Output that reads as instructions for the model is indistinguishable from data unless the host fences it
+- ALR05-R02: Instructions hidden in invisible characters or encoding still reach the model
+- ALR05-R03: Output that names the next tool, destination or URL steers the agent's next step
+- ALR10-R01: A credential sent with a tool call crosses to that tool's server and its logs
+- ALR10-R02: A credential in tool output lands in the model's context and transcripts
+- ALR15-R01: An agent, or whoever holds its account, can hide what it did by editing or rebuilding its own audit log
+- ALR15-R02: An event store that does not seal its rows can be changed without a trace, so its record cannot be checked at all
+- ALR16-001: Tool arguments invoke a package install the operator never reviewed
+- ALR16-002: The install pulls from a custom index, VCS, URL or local path instead of the trusted source
+- ALR16-003: The install is unpinned, hashless or a lookalike name, so its content is not fixed
+- ALR16-004: The install arrives through a pipe-to-shell, chained command or write-then-run sequence
+
+IDs ending in `-090` report coverage and `-099` summarise a scan; neither is a pass.
 
 ## Docs
 
@@ -26,6 +160,7 @@ Key facts:
 - [Report schema](https://github.com/AgentLatch/agent-latch/blob/main/docs/report-schema.json): JSON Schema for `--format json`
 - [HTML report](https://github.com/AgentLatch/agent-latch/blob/main/docs/html-report.md): the self-contained local page every run writes (`~/agent-latch/reports/` for a static scan, beside `gate-results.csv` for a runtime report, never inside the scanned project; `--no-html` turns it off, `--format html` writes it as the output), and `agent-latch scan PROJECT --runtime-result CSV` for a static scan and runtime report together
 - [Scanning a branch's changes](https://github.com/AgentLatch/agent-latch/blob/main/docs/pr-scanning.md): `--changed-from REF` reports only findings in changed files (added after v0.6.0)
+- [Client setup](https://github.com/AgentLatch/agent-latch/blob/main/docs/client-setup.md): `agent-latch init claude-code|cursor` puts the runtime proxy in front of an app's MCP servers, after showing the change and asking (added after v0.6.0)
 - [Built-in demo](https://github.com/AgentLatch/agent-latch/blob/main/docs/demo.md): `agent-latch demo` scans a deliberately insecure example agent that ships with the package (added after v0.6.0)
 - [Skill and instruction file scanning](https://github.com/AgentLatch/agent-latch/blob/main/docs/skill-scanning.md): `SKILL.md`, `CLAUDE.md`, `AGENTS.md`, editor rule files and `.claude/` Markdown, checked for injected instructions, hidden characters and download-and-run commands
 - [Assessment schema](https://github.com/AgentLatch/agent-latch/blob/main/docs/assessment-schema.json) and [runtime report schema](https://github.com/AgentLatch/agent-latch/blob/main/docs/runtime-report-schema.json): JSON Schemas for the combined `--format json` (`agentlatch.assessment/1`) and `--runtime-result --format json` (`agentlatch.runtime-report/1`)
@@ -33,6 +168,10 @@ Key facts:
 - [Audit ledger](https://github.com/AgentLatch/agent-latch/blob/main/docs/ledger.md): making the runtime log tamper-evident — hash chain, anchors, the six verdicts, limits; then [setup](https://github.com/AgentLatch/agent-latch/blob/main/docs/ledger-setup.md), [reference](https://github.com/AgentLatch/agent-latch/blob/main/docs/ledger-reference.md), [operations](https://github.com/AgentLatch/agent-latch/blob/main/docs/ledger-operations.md)
 - [Container images](https://github.com/AgentLatch/agent-latch/blob/main/docs/docker.md): scanner and runtime images, `docker run -i` for MCP apps, limits, verifying an image; then [setup](https://github.com/AgentLatch/agent-latch/blob/main/docs/docker-setup.md)
 - [Runtime proxy (preview)](https://github.com/AgentLatch/agent-latch/blob/main/docs/runtime.md): install, connecting an MCP client, what is recorded, limits
+- Step-by-step client guides: [Claude Desktop](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/claude-desktop.md), [Cursor](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/cursor.md), [VS Code with Copilot](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/vscode-copilot.md), [Antigravity](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/antigravity.md), [ChatGPT](https://github.com/AgentLatch/agent-latch/blob/main/docs/clients/chatgpt.md)
+- [Connectors](https://github.com/AgentLatch/agent-latch/blob/main/docs/connectors.md): design and current state of sending events elsewhere
+- [Connector licensing](https://github.com/AgentLatch/agent-latch/blob/main/docs/connector-licensing.md): design for paid connector packages; not implemented
+- [GitHub organization profile](https://github.com/AgentLatch/agent-latch/blob/main/docs/github-organization-profile.md): text for the organization page
 - [Gate plugins](https://github.com/AgentLatch/agent-latch/blob/main/docs/gate-plugins.md): installing runtime gates from another package, the contract, trust model, gate coverage, the example plugin
 
 ## Examples

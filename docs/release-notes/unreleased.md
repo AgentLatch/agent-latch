@@ -4,6 +4,7 @@ Changes since v0.6.0. These move into the next release's notes when it is tagged
 
 ## New
 
+- **One-command client setup.** `agent-latch init claude-code` or `agent-latch init cursor` puts the runtime proxy in front of the command-based MCP servers in that app's settings. It shows each change with secret-like values masked, asks before writing, and keeps a backup. `init` is now a command name: scan a folder of that name with `agent-latch ./init`. Guide: [docs/client-setup.md](../client-setup.md).
 - **Changed files only.** `agent-latch scan . --changed-from REF` reports only the findings in files that differ from where the branch left `REF`, and counts the rest. Reports gain `changed_from` and `hidden_unchanged` (SARIF: `changedFrom`, `hiddenUnchangedCount`). Off by default. Guide: [docs/pr-scanning.md](../pr-scanning.md).
 - **Built-in demo.** `agent-latch demo` writes a deliberately insecure example agent to `~/agent-latch/demo/vulnerable-agent/` and scans it. `demo` is now a command name: scan a folder of that name with `agent-latch ./demo`. Guide: [docs/demo.md](../demo.md).
 - **Skill and instruction files.** `SKILL.md`, `CLAUDE.md`, `AGENTS.md`, editor rule files and `.claude/` Markdown are now checked for injected instructions, invisible characters and download-and-run commands (`ALR11-S02`). A scan that was clean can now report findings. Guide: [docs/skill-scanning.md](../skill-scanning.md).
