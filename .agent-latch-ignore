@@ -6,6 +6,8 @@
 examples/
 # The same project, shipped inside the package for `agent-latch demo`.
 src/agent_latch/demo_project/
+# Building the package (as the self-scan job does) copies it here too.
+build/lib/agent_latch/demo_project/
 
 # Fake credential that tests secret redaction; not a real key.
 SEC001 tests/test_scanner.py
