@@ -8,7 +8,7 @@ It needs the `runtime` extra:
 pipx install "agentlatch-security[runtime]"
 ```
 
-`init` is newer than v0.6.0; until the next release, install from this repository to use it.
+`init` needs AgentLatch v0.7.0 or later.
 
 ## Run it
 

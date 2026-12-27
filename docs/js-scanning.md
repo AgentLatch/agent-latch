@@ -10,7 +10,7 @@ The parser is optional:
 pipx install "agentlatch-security[js]"
 ```
 
-It is newer than v0.6.0; until the next release, install from a clone: `python -m pip install -e ".[js]"`.
+It needs AgentLatch v0.7.0 or later.
 
 Without it, these files get the secret checks only, and every report says how many were not checked (`javascript_not_checked`, and `complete: false`).
 

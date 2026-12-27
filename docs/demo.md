@@ -1,6 +1,6 @@
 # Try AgentLatch with the built-in demo
 
-`agent-latch demo` scans a deliberately insecure example agent that ships with the package, so you can see what a report looks like before you scan your own project. It was added after v0.6.0.
+`agent-latch demo` scans a deliberately insecure example agent that ships with the package, so you can see what a report looks like before you scan your own project. It needs AgentLatch v0.7.0 or later.
 
 ```sh
 pipx install agentlatch-security

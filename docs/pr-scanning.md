@@ -1,6 +1,6 @@
 # Scan only what a branch changed
 
-`--changed-from REF` reports only the findings in files your branch changed, so a pull request is not buried under findings that were already there. It was added after v0.6.0.
+`--changed-from REF` reports only the findings in files your branch changed, so a pull request is not buried under findings that were already there. It needs AgentLatch v0.7.0 or later.
 
 ```sh
 agent-latch scan . --changed-from origin/main --fail-on high
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: pip install agentlatch-security   # needs a release newer than v0.6.0
+      - run: pip install agentlatch-security   # needs v0.7.0 or later
       - run: agent-latch scan . --changed-from "origin/$BASE" --fail-on high
         env:
           BASE: ${{ github.base_ref }}

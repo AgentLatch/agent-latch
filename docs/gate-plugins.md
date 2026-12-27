@@ -16,9 +16,9 @@ agent-latch-runtime gates
 
 ```text
 GATE    SOURCE    PACKAGE                    GATE_API  STATE
-ALR02   built-in  agentlatch-security 0.6.0  1         loaded
+ALR02   built-in  agentlatch-security 0.7.0  1         loaded
 ...
-ALR17   built-in  agentlatch-security 0.6.0  1         loaded
+ALR17   built-in  agentlatch-security 0.7.0  1         loaded
 DEMO01  plugin    demo-gate-plugin 0.1.0     1         loaded
 ```
 
@@ -73,7 +73,7 @@ Coverage describes the most recent import of that run folder. Importing a finish
   "total": 8,
   "gates": [
     {"gate_id": "ALR02", "name": "Tool definition integrity", "source": "built-in",
-     "package": "agentlatch-security", "version": "0.6.0", "gate_api": 1,
+     "package": "agentlatch-security", "version": "0.7.0", "gate_api": 1,
      "entry_point": "agent_latch.gates.alr02", "state": "ran", "detail": "", "events": 10},
     {"gate_id": "DEMO01", "name": "Demo: destructive tool name", "source": "plugin",
      "package": "demo-gate-plugin", "version": "0.1.0", "gate_api": 1, "entry_point": "DEMO01",
