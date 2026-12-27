@@ -13,6 +13,9 @@ from typing import Any
 from agent_latch.scope import _FIXED_HOST, _PATH_GUARD_CALL, _URL_GUARD_CALL, _URL_GUARD_NAME
 
 MAX_TOOLS_PER_FILE = 300
+# Syntax nodes analysed per file across all its tools. Tools that share a large helper read it once
+# each, so the tool cap alone does not bound the work.
+MAX_TOOL_NODES = 500_000
 
 _FUNCTIONS = {
     "arrow_function", "function_expression", "function_declaration", "method_definition",
@@ -181,6 +184,17 @@ def _property(obj: Any, name: str) -> Any:
     return None
 
 
+def _first_time(node: Any, seen: set[tuple[int, int]]) -> bool:
+    """True the first time this exact piece of source is met."""
+    if node is None:
+        return False
+    key = (node.start_byte, node.end_byte)
+    if key in seen:
+        return False
+    seen.add(key)
+    return True
+
+
 # ---------------------------------------------------------------- one file
 
 
@@ -282,6 +296,12 @@ class _File:
         tools: list[_Tool] = []
         self.truncated = False
         covered = 0  # end of the last handler; a registration inside one is already read with it
+        # A schema, config or handler shared by many registrations is read once.
+        configs: set[tuple[int, int]] = set()
+        schemas: set[tuple[int, int]] = set()
+        handled: set[tuple[int, int]] = set()
+        sizes: dict[tuple[int, int], int] = {}
+        analysed = 0
         descriptions: list[tuple[Any, str]] = []
         for node in self.nodes:
             if node.type == "object":
@@ -317,13 +337,16 @@ class _File:
                 name, handler = self._tool_name(arguments[0]), arguments[-1]
                 if method == "registerTool":
                     config = self._constant(arguments[1])
-                    description = _property(config, "description")
+                    if _first_time(config, configs):
+                        description = _property(config, "description")
                 elif len(arguments) > 2 and arguments[1].type in (
                     "string", "template_string", "binary_expression", "identifier",
                 ):
                     description = arguments[1]
                 for argument in arguments[1:-1]:
-                    descriptions.extend(self._parameter_descriptions(self._constant(argument)))
+                    schema = self._constant(argument)
+                    if _first_time(schema, schemas):
+                        descriptions.extend(self._parameter_descriptions(schema))
             if description is not None:
                 descriptions.append((description, "Tool description"))
             handler = _unwrap(handler)
@@ -333,12 +356,36 @@ class _File:
                 node.start_byte < covered
             ):
                 continue
+            covered = max(covered, node.end_byte)
+            if not _first_time(handler, handled):
+                continue
             if len(tools) >= MAX_TOOLS_PER_FILE:
                 self.truncated = True
                 continue
-            covered = max(covered, node.end_byte)
+            analysed += self._cost(handler, sizes)
+            if analysed > MAX_TOOL_NODES:
+                self.truncated = True
+                continue
             tools.append(_Tool(name, handler))
         return tools, descriptions
+
+    def _cost(self, handler: Any, sizes: dict[tuple[int, int], int]) -> int:
+        """Nodes read for one tool: its handler and the same-file helpers it calls."""
+
+        def size(function: Any) -> int:
+            key = (function.start_byte, function.end_byte)
+            if key not in sizes:
+                sizes[key] = sum(1 for _ in _walk(function))
+            return sizes[key]
+
+        helpers: dict[tuple[int, int], Any] = {}
+        for node in _walk(handler):
+            if node.type == "call_expression":
+                callee = _field(node, "function")
+                helper = self.functions.get(_text(callee)) if callee.type == "identifier" else None
+                if helper is not None:
+                    helpers[(helper.start_byte, helper.end_byte)] = helper
+        return size(handler) + sum(size(helper) for helper in helpers.values())
 
     def _constant(self, node: Any) -> Any:
         """The value a name was declared with in this file, or the node itself."""

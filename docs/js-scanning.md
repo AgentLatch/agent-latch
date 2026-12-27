@@ -60,4 +60,5 @@ In test files, the same rules are lowered to low severity as for Python, plus `A
 - A check that only looks like one (a function named `isAllowedUrl` that does nothing) silences the finding.
 - `AG004` and `ALR08-S01` judge what is visible: a request whose options are passed in a variable is not reported.
 - A file with syntax the parser cannot read is checked as far as possible and listed as partly analysed.
+- So is a file with more than 300 tools, or whose tools add up to more code than the per-file limit (tools that share a large helper read it once each). The tools past the limit are not checked.
 - The GitHub Action and the container images do not include the parser yet.
