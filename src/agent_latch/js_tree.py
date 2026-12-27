@@ -13,6 +13,9 @@ from typing import Any
 from agent_latch.scope import _FIXED_HOST, _PATH_GUARD_CALL, _URL_GUARD_CALL, _URL_GUARD_NAME
 
 MAX_TOOLS_PER_FILE = 300
+# Syntax nodes analysed per file across all its tools. Tools that share a large helper read it once
+# each, so the tool cap alone does not bound the work.
+MAX_TOOL_NODES = 500_000
 
 _FUNCTIONS = {
     "arrow_function", "function_expression", "function_declaration", "method_definition",
@@ -29,6 +32,7 @@ _MODULES = {
     "undici": "undici", "node-fetch": "fetch", "util": "util", "node-serialize": "node-serialize",
     "funcster": "funcster", "js-yaml": "js-yaml",
 }
+_TOOL_NAME_TYPES = ("string", "template_string", "identifier", "member_expression")
 _TOOL_METHODS = {"tool", "registerTool", "addTool", "setRequestHandler"}
 _HOST_PROPERTIES = {"hostname", "host", "origin"}
 _ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
@@ -180,6 +184,17 @@ def _property(obj: Any, name: str) -> Any:
     return None
 
 
+def _first_time(node: Any, seen: set[tuple[int, int]]) -> bool:
+    """True the first time this exact piece of source is met."""
+    if node is None:
+        return False
+    key = (node.start_byte, node.end_byte)
+    if key in seen:
+        return False
+    seen.add(key)
+    return True
+
+
 # ---------------------------------------------------------------- one file
 
 
@@ -281,6 +296,12 @@ class _File:
         tools: list[_Tool] = []
         self.truncated = False
         covered = 0  # end of the last handler; a registration inside one is already read with it
+        # A schema, config or handler shared by many registrations is read once.
+        configs: set[tuple[int, int]] = set()
+        schemas: set[tuple[int, int]] = set()
+        handled: set[tuple[int, int]] = set()
+        sizes: dict[tuple[int, int], int] = {}
+        analysed = 0
         descriptions: list[tuple[Any, str]] = []
         for node in self.nodes:
             if node.type == "object":
@@ -311,17 +332,21 @@ class _File:
                     continue
                 name, handler = "call_tool", arguments[-1]
             else:
-                if arguments[0].type not in ("string", "template_string") or len(arguments) < 2:
+                if arguments[0].type not in _TOOL_NAME_TYPES or len(arguments) < 2:
                     continue
-                name, handler = _literal_text(arguments[0]), arguments[-1]
+                name, handler = self._tool_name(arguments[0]), arguments[-1]
                 if method == "registerTool":
-                    description = _property(arguments[1], "description")
+                    config = self._constant(arguments[1])
+                    if _first_time(config, configs):
+                        description = _property(config, "description")
                 elif len(arguments) > 2 and arguments[1].type in (
                     "string", "template_string", "binary_expression", "identifier",
                 ):
                     description = arguments[1]
                 for argument in arguments[1:-1]:
-                    descriptions.extend(self._parameter_descriptions(argument))
+                    schema = self._constant(argument)
+                    if _first_time(schema, schemas):
+                        descriptions.extend(self._parameter_descriptions(schema))
             if description is not None:
                 descriptions.append((description, "Tool description"))
             handler = _unwrap(handler)
@@ -331,12 +356,49 @@ class _File:
                 node.start_byte < covered
             ):
                 continue
+            covered = max(covered, node.end_byte)
+            if not _first_time(handler, handled):
+                continue
             if len(tools) >= MAX_TOOLS_PER_FILE:
                 self.truncated = True
                 continue
-            covered = max(covered, node.end_byte)
+            analysed += self._cost(handler, sizes)
+            if analysed > MAX_TOOL_NODES:
+                self.truncated = True
+                continue
             tools.append(_Tool(name, handler))
         return tools, descriptions
+
+    def _cost(self, handler: Any, sizes: dict[tuple[int, int], int]) -> int:
+        """Nodes read for one tool: its handler and the same-file helpers it calls."""
+
+        def size(function: Any) -> int:
+            key = (function.start_byte, function.end_byte)
+            if key not in sizes:
+                sizes[key] = sum(1 for _ in _walk(function))
+            return sizes[key]
+
+        helpers: dict[tuple[int, int], Any] = {}
+        for node in _walk(handler):
+            if node.type == "call_expression":
+                callee = _field(node, "function")
+                helper = self.functions.get(_text(callee)) if callee.type == "identifier" else None
+                if helper is not None:
+                    helpers[(helper.start_byte, helper.end_byte)] = helper
+        return size(handler) + sum(size(helper) for helper in helpers.values())
+
+    def _constant(self, node: Any) -> Any:
+        """The value a name was declared with in this file, or the node itself."""
+        value = _unwrap(node)
+        if value is not None and value.type == "identifier":
+            return self.constants.get(_text(value), value)
+        return value
+
+    def _tool_name(self, node: Any) -> str:
+        value = self._constant(node)
+        if value is not None and value.type in ("string", "template_string"):
+            return _literal_text(value)
+        return _text(node)
 
     def _parameter_descriptions(self, schema: Any) -> Iterator[tuple[Any, str]]:
         """``z.string().describe("...")`` inside a tool's schema."""
@@ -428,9 +490,15 @@ class _Scope:
             return bool(_FIXED_HOST.match(first)) or not _names(value) & tainted
         if _names(expression) & tainted:
             return False
-        # `${BASE}/users/${id}`: the base is not the model's, and a "/" ends the host.
-        following = parts[1][0] if len(parts) > 1 else None
-        return bool(following and following[0] in "/?") or not _names(value) & tainted
+        # `${BASE}/users/${id}`, `${BASE}${PATH}?q=${id}`: the base is not the model's, and a "/"
+        # or "?" ends the host before anything the model chooses. "//" would start a new host.
+        for text, expression in parts[1:]:
+            if text is None:
+                if _names(expression) & tainted:
+                    break
+            elif text.startswith(("/", "?")) and not text.startswith("//"):
+                return True
+        return not _names(value) & tainted
 
     def _declared(self, name: str) -> Any:
         if self._locals is None:

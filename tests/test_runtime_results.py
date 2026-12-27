@@ -10,6 +10,7 @@ import pytest
 
 from agent_latch import schema
 from agent_latch.cli import main
+from agent_latch.runtime import results
 from agent_latch.runtime.gate_coverage import COVERAGE_FILE
 from agent_latch.runtime.ledger import FileAnchor, Ledger, point_for
 from agent_latch.runtime.trace import TraceLog
@@ -529,3 +530,20 @@ def test_blocks_appended_after_the_check_are_not_shown_as_ok(tmp_path: Path) -> 
     with ledger.open("a", encoding="utf-8") as stream:
         stream.write(ledger.read_text(encoding="utf-8").splitlines()[-1] + "\n")
     assert len(ledger_rows(verification)) == verification.blocks == 2
+
+
+@pytest.mark.parametrize(("files", "expected"), [
+    (["mcp/server.py"], "mcp/server.py:2"),
+    (["mcp/server.py", "fixtures_stub/stub.py"], None),
+    (["mcp/server.py", "tests/stub.py"], "mcp/server.py:2"),
+    (["tests/stub.py"], None),
+    (["other/server.py", "tools/search.py"], "tools/search.py:2"),
+    (["tools/a.py", "tools/b.py"], None),
+])
+def test_a_tool_name_in_two_places_names_no_source(
+    tmp_path: Path, files: list[str], expected: str | None
+) -> None:
+    for name in files:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text('def web_search(q):\n    """Search."""\n', encoding="utf-8")
+    assert results._tool_sites(tmp_path).get("web_search") == expected

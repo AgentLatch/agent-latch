@@ -32,6 +32,10 @@ _DOWNLOAD_AND_RUN = (
      "{} piped to Invoke-Expression"),
 )
 
+# `curl ... | sh` is how a document names the pattern: with only an ellipsis there is nothing to run.
+# Wording such as "never" is deliberately not read: the file's author controls it.
+_NO_TARGET = re.compile(r"(?:curl|wget)[ \t]+(?:\.\.\.|…)[ \t]*\|", re.IGNORECASE)
+
 
 def is_instruction_file(relative_parts: tuple[str, ...]) -> bool:
     name = relative_parts[-1].lower()
@@ -52,7 +56,7 @@ def _download_and_run(source: str, path: str) -> list[Finding]:
     for number, line in enumerate(source.splitlines(), start=1):
         for pattern, shape in _DOWNLOAD_AND_RUN:
             match = pattern.search(line)
-            if not match:
+            if not match or _NO_TARGET.match(line, match.start()):
                 continue
             findings.append(
                 Finding(

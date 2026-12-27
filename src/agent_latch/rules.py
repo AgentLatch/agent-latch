@@ -437,12 +437,17 @@ def _is_dotted_reference(value: str) -> bool:
     )
 
 
+# Supabase and similar configs: "env(OPENAI_API_KEY)" names a variable. The whole value must match.
+_ENV_CALL = re.compile(r"env\([A-Za-z_][A-Za-z0-9_]*\)")
+
+
 def is_reference_value(value: str) -> bool:
     """True when a value, quoted or not, names or points at a secret rather than holding one."""
     lowered = value.lower()
     words = value.split("-")
     return (
-        lowered.startswith(_REFERENCE_PREFIXES)
+        bool(_ENV_CALL.fullmatch(value))
+        or lowered.startswith(_REFERENCE_PREFIXES)
         or lowered.endswith(_KEY_FILE_SUFFIXES)
         or _looks_like_path(value)
         or bool(_HEADER_NAME.fullmatch(value))
