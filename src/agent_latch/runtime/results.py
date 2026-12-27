@@ -26,6 +26,7 @@ from rich.text import Text
 
 from agent_latch import __version__
 from agent_latch.catalog import DIAGNOSTICS, GATES, GATES_BY_ID, Gate, gate_for
+from agent_latch.findings import is_test_path
 from agent_latch.owasp import category_entries, category_label
 from agent_latch.report import (
     escape_surrogates,
@@ -148,8 +149,12 @@ def _evidence(finding: dict[str, Any]) -> str:
 
 
 def _tool_sites(project: Path) -> dict[str, str]:
-    """Function name to ``path:line`` of its docstring, preferring a tools/ folder."""
-    sites: dict[str, tuple[int, str]] = {}
+    """Function name to ``path:line`` of its docstring, preferring a tools/ folder.
+
+    The recorded traffic names a tool, not a file. A name defined in more than one place is left
+    out, so a finding never points at code that may not have run. Test files are not considered.
+    """
+    sites: dict[str, tuple[int, set[str]]] = {}
     if not project.exists():
         return {}
     for file in iter_project_files(project):
@@ -165,6 +170,8 @@ def _tool_sites(project: Path) -> dict[str, str]:
             relative = file.relative_to(project).as_posix()
         except ValueError:
             relative = file.as_posix()
+        if is_test_path(relative):
+            continue
         rank = 0 if "tools" in file.parts else 1
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -179,9 +186,11 @@ def _tool_sites(project: Path) -> dict[str, str]:
                 line = node.body[0].lineno
             location = f"{relative}:{line}"
             previous = sites.get(node.name)
-            if previous is None or (rank, location) < previous:
-                sites[node.name] = (rank, location)
-    return {name: location for name, (_rank, location) in sites.items()}
+            if previous is None or rank < previous[0]:
+                sites[node.name] = (rank, {location})
+            elif rank == previous[0]:
+                previous[1].add(location)
+    return {name: next(iter(found)) for name, (_rank, found) in sites.items() if len(found) == 1}
 
 
 def _location(finding: dict[str, Any], order: str, sites: dict[str, str]) -> str:
