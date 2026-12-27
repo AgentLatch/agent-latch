@@ -180,6 +180,7 @@ IDs ending in `-090` report coverage and `-099` summarise a scan; neither is a p
 - [Connector licensing](https://github.com/AgentLatch/agent-latch/blob/main/docs/connector-licensing.md): design for paid connector packages; not implemented
 - [GitHub organization profile](https://github.com/AgentLatch/agent-latch/blob/main/docs/github-organization-profile.md): text for the organization page
 - [Gate plugins](https://github.com/AgentLatch/agent-latch/blob/main/docs/gate-plugins.md): installing runtime gates from another package, the contract, trust model, gate coverage, the example plugin
+- [Free core and paid packages](https://github.com/AgentLatch/agent-latch/blob/main/docs/plans.md): the core is MIT and free for any use; add-on packages are planned as paid and not on sale yet; support and upgrade expectations
 
 ## Examples
 
