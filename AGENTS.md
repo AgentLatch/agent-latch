@@ -151,6 +151,7 @@ tests/test_scanner.py          # scanner unit tests (synthetic fixtures via tmp_
 tests/test_js_scan.py          # js_scan.py: positive, safe, hostile and missing-parser cases (skipped without `[js]`)
 tests/test_skills.py           # skill and agent instruction files (skills.py)
 tests/test_changed_files.py    # --changed-from
+tests/test_release.py          # scripts/release.py, and every version reference agreeing
 tests/test_demo.py             # `agent-latch demo`, and the packaged example kept equal to examples/vulnerable-agent
 tests/test_init_clients.py     # `init`: preview masking, consent, backup, hostile settings files
 tests/test_ledger.py           # ledger: chain, anchor, and every tamper case (edit, delete, truncate, rebuild)
@@ -185,6 +186,7 @@ tests/test_connectors.py       # connector selection, options and `env:` secrets
 tests/runtime_fixtures/        # demo-server wrapper, audit_reader_server (a reader-only MCP tool), the ALR04 event dataset, the ALR05 labeled output cases, and the ALR10 validation set
 examples/vulnerable-agent/     # deliberately insecure demo project + expected SARIF
 examples/gate-plugin/          # stand-in gate plugin package (DEMO01, synthetic) and a recorded trace fixture with a delete tool
+scripts/release.py             # release preparation: version bump, references, release notes (edits files only)
 scripts/demo-gate-plugins.sh   # gate plugin demo: fresh venv, core only, then the example plugin and each failure switch (replays the fixture; no fastmcp)
 scripts/agentlatch-chatgpt.ps1 # one-command ChatGPT tunnel setup and start (Windows); agentlatch-chatgpt.sh for macOS/Linux
 docs/                          # getting-started, agent-manifest, ci, RULES, release notes, brand assets
@@ -391,8 +393,11 @@ Before building a check, look at how established open-source tools handle it. Bo
 
 ## Releasing
 
-- Bump the version in **both** `pyproject.toml` and `src/agent_latch/__init__.py`.
-- Add `docs/release-notes/vX.Y.Z.md`, and update version references in `README.md`, `docs/ci.md`, and `llms.txt` (for example `AgentLatch/agent-latch@vX.Y.Z` and `agentlatch-security==X.Y.Z`).
+Step-by-step: `docs/release-setup.md`. Keep it in step with `scripts/release.py`, `publish.yml` and `images.yml`.
+
+- Add each user-visible change to `docs/release-notes/unreleased.md` in the pull request that makes it.
+- Run `python -I scripts/release.py X.Y.Z`. It bumps both version files and every other version reference, turns `unreleased.md` into `vX.Y.Z.md` and starts a new one. Then write the opening paragraph of the notes and open the pull request. `--check` lists references that disagree, and `tests/test_release.py` fails on them. A new place that states the current version goes in the script's `REFERENCES`.
+- In docs, say which version a feature needs ("needs vX.Y.Z or later"), so nothing has to be reworded at release time.
 - The package is published to PyPI as `agentlatch-security` (PyPI rejects `agent-latch` as too similar to an unrelated `agentlatch` project). The commands stay `agent-latch` and `agent-latch-runtime`, and the import stays `agent_latch`. It is published by `.github/workflows/publish.yml` using Trusted Publishing (no API token). Run it manually first to publish to TestPyPI and check `pipx install` from there. Publishing a GitHub release tagged `vX.Y.Z` then uploads to PyPI; the workflow fails if the tag does not match both version files.
 - PyPI versions cannot be replaced or reused, even after deletion, so fix problems with a new patch release.
 - The same GitHub release also publishes both container images to GHCR (`.github/workflows/images.yml`, tags `X.Y.Z`, `X.Y`, `latest`). When `pyproject.toml` dependencies change, run `scripts/update-docker-locks.sh` and commit `docker/requirements-*.txt` in the same change, or the images keep the old dependencies.
@@ -409,6 +414,7 @@ Before building a check, look at how established open-source tools handle it. Bo
 - `docs/html-report.md`: the HTML report every run writes: sections, where the file goes, `--no-html` and `--format html`, the combined static and runtime run, safety and sharing
 - `docs/agent-manifest.md`: manifest schema and checks
 - `docs/ci.md`: pre-commit, GitHub Action inputs and outputs, other CI
+- `docs/release-setup.md`: cutting a release: the steps, what `scripts/release.py` changes, and where a release goes
 - `docs/RULES.md`: per-rule detection, OWASP mapping, blind spots
 - `docs/GATES.md`: gates, their detectors and framework references (generated from `catalog.py`)
 - `docs/docker.md`: container images (scanner and runtime): running them, connecting an app over `docker run -i`, limits (no Node.js, loopback-only HTTP), verifying, publishing
