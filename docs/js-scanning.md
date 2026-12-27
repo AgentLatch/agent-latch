@@ -49,11 +49,11 @@ The same rules as for Python, with the same IDs:
 
 `AG001`, `AG002`, `AG005`, `ALR06-S02` and `ALR11-S01` check Python libraries. `AG003` (web content flowing into messages), `ALR13-S01` and `ALR13-S02` (memory) and the `while True` part of `AG007` are not ported yet. `DEP001` audits Python requirements only.
 
-In test files, the same rules are lowered to low severity as for Python, plus `ALR06-S03`, `ALR06-S04`, `ALR17-S03` and `ALR17-S04`. `--project-ignores` accepts `// agent-latch: ignore[ALR06-S04]` on the line.
+In test files, the same rules are lowered to low severity as for Python, plus `ALR06-S03`, `ALR06-S04`, `ALR17-S03` and `ALR17-S04`. `ALR03-S01`, `ALR08-S01` and `ALR12-S01` are lowered in both languages. `--project-ignores` accepts `// agent-latch: ignore[ALR06-S04]` on the line.
 
 ## Blind spots
 
-- Tools registered through a wrapper of your own, or whose handler is imported from another file.
+- Tools registered through a wrapper of your own, sent to a central `switch` dispatcher, passed to `registerTool` as one object, or whose handler is imported from another file. No tool findings on such a server does not mean its tools are safe.
 - Values carried in class fields or objects, and helpers more than one call away.
 - Dynamic `import()` of `child_process`, `fs` or `vm`, and command libraries such as `execa`.
 - A check in another file is not seen, so the tool is reported.

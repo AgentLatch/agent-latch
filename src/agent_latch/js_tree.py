@@ -29,6 +29,7 @@ _MODULES = {
     "undici": "undici", "node-fetch": "fetch", "util": "util", "node-serialize": "node-serialize",
     "funcster": "funcster", "js-yaml": "js-yaml",
 }
+_TOOL_NAME_TYPES = ("string", "template_string", "identifier", "member_expression")
 _TOOL_METHODS = {"tool", "registerTool", "addTool", "setRequestHandler"}
 _HOST_PROPERTIES = {"hostname", "host", "origin"}
 _ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
@@ -311,17 +312,18 @@ class _File:
                     continue
                 name, handler = "call_tool", arguments[-1]
             else:
-                if arguments[0].type not in ("string", "template_string") or len(arguments) < 2:
+                if arguments[0].type not in _TOOL_NAME_TYPES or len(arguments) < 2:
                     continue
-                name, handler = _literal_text(arguments[0]), arguments[-1]
+                name, handler = self._tool_name(arguments[0]), arguments[-1]
                 if method == "registerTool":
-                    description = _property(arguments[1], "description")
+                    config = self._constant(arguments[1])
+                    description = _property(config, "description")
                 elif len(arguments) > 2 and arguments[1].type in (
                     "string", "template_string", "binary_expression", "identifier",
                 ):
                     description = arguments[1]
                 for argument in arguments[1:-1]:
-                    descriptions.extend(self._parameter_descriptions(argument))
+                    descriptions.extend(self._parameter_descriptions(self._constant(argument)))
             if description is not None:
                 descriptions.append((description, "Tool description"))
             handler = _unwrap(handler)
@@ -337,6 +339,19 @@ class _File:
             covered = max(covered, node.end_byte)
             tools.append(_Tool(name, handler))
         return tools, descriptions
+
+    def _constant(self, node: Any) -> Any:
+        """The value a name was declared with in this file, or the node itself."""
+        value = _unwrap(node)
+        if value is not None and value.type == "identifier":
+            return self.constants.get(_text(value), value)
+        return value
+
+    def _tool_name(self, node: Any) -> str:
+        value = self._constant(node)
+        if value is not None and value.type in ("string", "template_string"):
+            return _literal_text(value)
+        return _text(node)
 
     def _parameter_descriptions(self, schema: Any) -> Iterator[tuple[Any, str]]:
         """``z.string().describe("...")`` inside a tool's schema."""
@@ -428,9 +443,15 @@ class _Scope:
             return bool(_FIXED_HOST.match(first)) or not _names(value) & tainted
         if _names(expression) & tainted:
             return False
-        # `${BASE}/users/${id}`: the base is not the model's, and a "/" ends the host.
-        following = parts[1][0] if len(parts) > 1 else None
-        return bool(following and following[0] in "/?") or not _names(value) & tainted
+        # `${BASE}/users/${id}`, `${BASE}${PATH}?q=${id}`: the base is not the model's, and a "/"
+        # or "?" ends the host before anything the model chooses. "//" would start a new host.
+        for text, expression in parts[1:]:
+            if text is None:
+                if _names(expression) & tainted:
+                    break
+            elif text.startswith(("/", "?")) and not text.startswith("//"):
+                return True
+        return not _names(value) & tainted
 
     def _declared(self, name: str) -> Any:
         if self._locals is None:

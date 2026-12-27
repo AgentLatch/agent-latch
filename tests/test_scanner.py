@@ -1936,3 +1936,12 @@ def test_man002_scalar_permissions_next_to_capabilities(tmp_path: Path) -> None:
     )
 
     assert any(f.rule_id == "AGENTLATCH-MAN002" for f in scan_manifest(manifest, tmp_path))
+
+
+@pytest.mark.parametrize(("value", "reported"), [
+    ("env(OPENAI_API_KEY)", False),
+    ("env(a)Zk8qP2mV7xR4tW9yB3nC6", True),
+])
+def test_env_call_is_a_reference_not_a_secret(tmp_path: Path, value: str, reported: bool) -> None:
+    (tmp_path / "config.toml").write_text(f'openai_api_key = "{value}"\n', encoding="utf-8")
+    assert ("AGENTLATCH-SEC001" in [f.rule_id for f in scan_project(tmp_path)]) is reported

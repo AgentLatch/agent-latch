@@ -54,6 +54,6 @@ Replace a download-and-run line with a pinned download that is checked before it
 
 - Text checks only. A skill can ask for something harmful in ordinary words, and no rule here will see it.
 - One line at a time: a command split across lines is missed.
-- Negation is not read, so a line that warns against a command is reported.
+- Negation is not read, so a line that warns against a command is reported: the file's author controls the wording. The placeholder `curl ... | sh`, with nothing to download, is not reported.
 - Pre-approved tools in a skill's frontmatter (`allowed-tools`) are not checked yet.
 - No findings does not mean a skill is safe to install.

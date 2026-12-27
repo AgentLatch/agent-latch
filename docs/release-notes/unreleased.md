@@ -38,6 +38,8 @@ Changes since v0.6.0. These move into the next release's notes when it is tagged
 
 ## Changed
 
+- `ALR03-S01`, `ALR08-S01` and `ALR12-S01` findings in test files are now low severity, so a pipeline with `--fail-on medium` no longer fails on them.
+- `SEC001` no longer reports an `env(NAME)` reference, and `ALR11-S02` no longer reports the placeholder `curl ... | sh`.
 - A low-confidence `high` or `critical` finding is now reported at `medium`, with a note in its message. No shipped rule is affected today; this applies to future heuristics.
 - The project scan no longer crashes on, and now records, Python files with hostile nesting.
 - The demo project now also shows `ALR17-S02`.
