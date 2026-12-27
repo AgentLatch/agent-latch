@@ -460,7 +460,7 @@ Three version numbers, each with one job:
 
 | What | Example | Changes when |
 |---|---|---|
-| **Core version** | `agentlatch-security 0.6.0` | As today. |
+| **Core version** | `agentlatch-security 0.7.0` | As today. |
 | **Contract version** `CONNECTOR_API` | `1` | Only on a **breaking** change to `Connector`, `EventBatch` or the event schema. Adding an optional field or method does **not** change it. |
 | **Connector version** (SemVer, per package) | `agentlatch-connector-postgres 1.2.0` | Independently, whenever that connector changes. |
 

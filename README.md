@@ -24,7 +24,7 @@ agent-latch scan .        # then scan your own project
 
 On a pull request, `agent-latch scan . --changed-from origin/main` reports only the files the branch changed ([details](https://github.com/AgentLatch/agent-latch/blob/main/docs/pr-scanning.md)).
 
-Needs Python 3.11+. `demo` is newer than v0.6.0; until the next release, install from this repository to use it. [What the demo does](https://github.com/AgentLatch/agent-latch/blob/main/docs/demo.md).
+Needs Python 3.11+. [What the demo does](https://github.com/AgentLatch/agent-latch/blob/main/docs/demo.md).
 
 ![Example AgentLatch scan showing detected security findings](https://raw.githubusercontent.com/AgentLatch/agent-latch/main/docs/assets/gent-latch-scan-example.png)
 
@@ -193,7 +193,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: AgentLatch/agent-latch@v0.6.0
+      - uses: AgentLatch/agent-latch@v0.7.0
         with:
           fail-on: high
           # min-severity: medium      # optional: hide low and info findings
@@ -205,7 +205,7 @@ jobs:
 ```yaml
 repos:
   - repo: https://github.com/AgentLatch/agent-latch
-    rev: v0.6.0
+    rev: v0.7.0
     hooks:
       - id: agent-latch
 ```
@@ -229,7 +229,7 @@ pre-commit run agent-latch --all-files
 
 ![Runtime monitor: the agent talks to the MCP server through the agent-latch-runtime proxy, which passes every message through unchanged and writes masked logs. import-logs joins them into events and findings, and agent-latch --runtime-result prints the report.](docs/assets/diagrams/runtime-monitor.svg)
 
-**Claude Code or Cursor:** `agent-latch init claude-code` or `agent-latch init cursor` puts the proxy in front of the app's MCP servers, after showing the change and asking ([details](https://github.com/AgentLatch/agent-latch/blob/main/docs/client-setup.md)). It is newer than v0.6.0.
+**Claude Code or Cursor:** `agent-latch init claude-code` or `agent-latch init cursor` puts the proxy in front of the app's MCP servers, after showing the change and asking ([details](https://github.com/AgentLatch/agent-latch/blob/main/docs/client-setup.md)).
 
 **Run it:** try it with a bundled synthetic server, no setup:
 
@@ -483,7 +483,7 @@ sequenceDiagram
 | `ALR17-S03` | `ALR17` | JavaScript/TypeScript MCP tool fetches a URL taken from its arguments with no host check | ASI02 Tool Misuse and Exploitation; ASI03 |
 | `ALR17-S04` | `ALR17` | JavaScript/TypeScript MCP tool opens a path taken from its arguments with no containment check | ASI02 Tool Misuse and Exploitation; ASI03 |
 
-With `[js]`, these rules also run on JavaScript and TypeScript: `PRM001`, `PRM002`, `ALR01-S01`, `AG004`, `AG006`, `AG007`, `ALR03-S01`, `ALR06-S01`, `ALR07-S01`, `ALR08-S01`, `ALR08-S02`, `ALR12-S01`, `ALR14-S01`, `ALR14-S02`, `ALR14-S03`. JavaScript and TypeScript checks need `agentlatch-security[js]` and are newer than v0.6.0: see [JavaScript scanning](https://github.com/AgentLatch/agent-latch/blob/main/docs/js-scanning.md).
+With `[js]`, these rules also run on JavaScript and TypeScript: `PRM001`, `PRM002`, `ALR01-S01`, `AG004`, `AG006`, `AG007`, `ALR03-S01`, `ALR06-S01`, `ALR07-S01`, `ALR08-S01`, `ALR08-S02`, `ALR12-S01`, `ALR14-S01`, `ALR14-S02`, `ALR14-S03`. JavaScript and TypeScript checks need `agentlatch-security[js]`: see [JavaScript scanning](https://github.com/AgentLatch/agent-latch/blob/main/docs/js-scanning.md).
 
 Rule behavior and known blind spots are documented in [docs/RULES.md](https://github.com/AgentLatch/agent-latch/blob/main/docs/RULES.md).
 
@@ -608,7 +608,7 @@ The source rules work on any Python code. JavaScript/TypeScript MCP servers get 
 
 ### How do I check AI agent security in CI or GitHub Actions?
 
-Use the [GitHub Action](https://github.com/marketplace/actions/agentlatch-scan) (`uses: AgentLatch/agent-latch@v0.6.0`) to scan every push and pull request and show findings in GitHub code scanning, or the [pre-commit hook](https://github.com/AgentLatch/agent-latch/blob/main/docs/ci.md#pre-commit-hook) to block risky commits. Any other CI can run `agent-latch scan --fail-on high`, which exits with code 1 when high-severity findings exist.
+Use the [GitHub Action](https://github.com/marketplace/actions/agentlatch-scan) (`uses: AgentLatch/agent-latch@v0.7.0`) to scan every push and pull request and show findings in GitHub code scanning, or the [pre-commit hook](https://github.com/AgentLatch/agent-latch/blob/main/docs/ci.md#pre-commit-hook) to block risky commits. Any other CI can run `agent-latch scan --fail-on high`, which exits with code 1 when high-severity findings exist.
 
 ### Does AgentLatch upload my code or call an LLM?
 

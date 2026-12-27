@@ -69,7 +69,7 @@ docker build --target runtime -t agent-latch-runtime .
 The first build downloads the Python base image and takes a few minutes. Later builds reuse it.
 Docker builds for your own machine: `arm64` on Apple Silicon, `amd64` on most other computers.
 
-**Option B: download a published release.** Replace `<version>` with a release number, such as `0.6.0`:
+**Option B: download a published release.** Replace `<version>` with a release number, such as `0.7.0`:
 
 ```sh
 docker pull ghcr.io/agentlatch/agent-latch:<version>
