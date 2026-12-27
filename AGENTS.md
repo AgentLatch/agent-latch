@@ -393,6 +393,8 @@ Before building a check, look at how established open-source tools handle it. Bo
 
 ## Releasing
 
+Step-by-step: `docs/release-setup.md`. Keep it in step with `scripts/release.py`, `publish.yml` and `images.yml`.
+
 - Add each user-visible change to `docs/release-notes/unreleased.md` in the pull request that makes it.
 - Run `python -I scripts/release.py X.Y.Z`. It bumps both version files and every other version reference, turns `unreleased.md` into `vX.Y.Z.md` and starts a new one. Then write the opening paragraph of the notes and open the pull request. `--check` lists references that disagree, and `tests/test_release.py` fails on them. A new place that states the current version goes in the script's `REFERENCES`.
 - In docs, say which version a feature needs ("needs vX.Y.Z or later"), so nothing has to be reworded at release time.
@@ -412,6 +414,7 @@ Before building a check, look at how established open-source tools handle it. Bo
 - `docs/html-report.md`: the HTML report every run writes: sections, where the file goes, `--no-html` and `--format html`, the combined static and runtime run, safety and sharing
 - `docs/agent-manifest.md`: manifest schema and checks
 - `docs/ci.md`: pre-commit, GitHub Action inputs and outputs, other CI
+- `docs/release-setup.md`: cutting a release: the steps, what `scripts/release.py` changes, and where a release goes
 - `docs/RULES.md`: per-rule detection, OWASP mapping, blind spots
 - `docs/GATES.md`: gates, their detectors and framework references (generated from `catalog.py`)
 - `docs/docker.md`: container images (scanner and runtime): running them, connecting an app over `docker run -i`, limits (no Node.js, loopback-only HTTP), verifying, publishing
